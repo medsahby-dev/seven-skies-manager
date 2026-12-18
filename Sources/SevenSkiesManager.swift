@@ -319,6 +319,44 @@ private func isValidISODate(_ raw: String) -> Bool {
     return formatter.string(from: date) == value
 }
 
+// Règle de rémunération retenue (option A) : un versement peut dépasser le montant convenu.
+// Le dépassement est confirmé explicitement, enregistré avec le statut "overpaid" et affiché comme trop-perçu.
+private let remunerationTolerance = 0.0001
+
+private func remunerationStatus(paid: Double, agreed: Double) -> String {
+    if paid > agreed + remunerationTolerance { return "overpaid" }
+    if paid >= agreed - remunerationTolerance { return "paid" }
+    return paid > 0 ? "partial" : "pending"
+}
+
+// Bandeau d'avertissement affiché dès qu'un montant saisi crée ou augmente un trop-perçu.
+private struct SSOverpaymentNotice: View {
+    let excess: Double
+    var detail: String = "Le versement sera accepté après confirmation et apparaîtra comme trop-perçu."
+
+    var body: some View {
+        if excess > 0.009 {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(SSTheme.warning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: "Trop-perçu : %.2f DT", excess))
+                        .font(.callout.weight(.semibold))
+                        .foregroundColor(SSTheme.warning)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundColor(SSTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SSTheme.warning.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
 // Contrôles communs à la création et à la modification d'une prestation.
 // Retourne un message d'erreur lisible, ou nil si la saisie est correcte.
 private func eventInputError(date: String, start: String, end: String,
@@ -628,6 +666,7 @@ struct EventArtistFee: Identifiable {
     let agreedFee: Double
     let paidAmount: Double
     var remaining: Double { max(0, agreedFee - paidAmount) }
+    var overpayment: Double { max(0, paidAmount - agreedFee) }
 }
 
 struct RemunerationRecord: Identifiable {
@@ -1507,7 +1546,7 @@ final class Database {
             bind(artistName, to: 3, in: statement)
             sqlite3_bind_double(statement, 4, defaultFee)
             sqlite3_bind_double(statement, 5, agreedFee)
-            bind(paidAmount >= agreedFee ? "paid" : (paidAmount > 0 ? "partial" : "pending"), to: 6, in: statement)
+            bind(remunerationStatus(paid: paidAmount, agreed: agreedFee), to: 6, in: statement)
             sqlite3_bind_double(statement, 7, paidAmount)
             let insertResult = sqlite3_step(statement)
             sqlite3_finalize(statement)
@@ -1681,9 +1720,11 @@ final class Database {
             return 0
         }
         let expenses = scalar("SELECT COALESCE(SUM(amount),0) FROM event_expenses WHERE event_id = ?")
-        let staff = scalar("SELECT COALESCE(SUM(agreed_fee),0) FROM event_staff WHERE event_id = ?")
+        // Option A : une rémunération coûte le montant convenu, ou le montant versé s'il est supérieur (trop-perçu).
+        // Sans trop-perçu, le résultat est identique à l'ancien calcul.
+        let staff = scalar("SELECT COALESCE(SUM(MAX(agreed_fee, paid_amount)),0) FROM event_staff WHERE event_id = ?")
         let rentals = scalar("SELECT COALESCE(SUM(rental_amount + delivery_amount + installation_amount),0) FROM equipment_rentals WHERE event_id = ?")
-        let artists = scalar("SELECT COALESCE(SUM(agreed_fee),0) FROM artist_fees WHERE event_id = ?")
+        let artists = scalar("SELECT COALESCE(SUM(MAX(agreed_fee, paid_amount)),0) FROM artist_fees WHERE event_id = ?")
         return (expenses, staff, rentals, artists)
     }
 
@@ -3377,6 +3418,12 @@ struct EventChargesView: View {
                                     Text(String(format: "Convenu %.2f DT • Payé %.2f DT • Reste %.2f DT",
                                                 item.agreedFee, item.paidAmount, item.remaining))
                                         .font(.caption).foregroundColor(.secondary)
+                                    if item.overpayment > 0.009 {
+                                        Label(String(format: "Trop-perçu %.2f DT", item.overpayment),
+                                              systemImage: "exclamationmark.triangle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(SSTheme.warning)
+                                    }
                                 }
                                 Spacer()
                                 Button("Modifier") { selectedFeeForEdit = item }
@@ -3456,10 +3503,10 @@ struct EventChargesView: View {
             }
         }
         .sheet(item: $selectedFeeForPayment) { fee in
-            ArtistFeePaymentForm(fee: fee) { paymentAmount in
+            ArtistFeePaymentForm(fee: fee) { paymentAmount, note in
                 do {
                     try Database.shared.updateArtistFeePayment(id: fee.id,
-                        paymentAmount: paymentAmount)
+                        paymentAmount: paymentAmount, note: note)
                     reload()
                 } catch { errorMessage = error.localizedDescription }
             }
@@ -3491,8 +3538,16 @@ struct ArtistFeeForm: View {
     @State private var selectedArtistID = 0
     @State private var agreedFee = ""
     @State private var paidAmount = "0"
+    @State private var confirmingOverpayment = false
 
     private var selectedArtist: Artist? { artists.first(where: { $0.id == selectedArtistID }) }
+    private var agreedValue: Double? { parsedAmount(agreedFee, allowEmpty: false) }
+    private var paidValue: Double? { parsedAmount(paidAmount) }
+    private var excess: Double {
+        guard let agreed = agreedValue, let paid = paidValue else { return 0 }
+        return max(0, paid - agreed)
+    }
+    private var canSave: Bool { selectedArtist != nil && agreedValue != nil && paidValue != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3512,25 +3567,31 @@ struct ArtistFeeForm: View {
                 }
                 TextField("Cachet convenu pour cet événement (DT)", text: $agreedFee)
                 TextField("Montant déjà payé (DT)", text: $paidAmount)
+                if agreedValue == nil || paidValue == nil {
+                    Text("Montant invalide : saisissez des nombres positifs.")
+                        .font(.caption).foregroundColor(SSTheme.danger)
+                }
+                SSOverpaymentNotice(excess: excess,
+                    detail: "Le montant déjà payé dépasse le cachet convenu. Il sera enregistré après confirmation.")
             }
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    if let artist = selectedArtist {
-                        save(artist.id, artist.name, artist.fee,
-                             Double(agreedFee.replacingOccurrences(of: ",", with: ".")) ?? artist.fee,
-                             Double(paidAmount.replacingOccurrences(of: ",", with: ".")) ?? 0)
-                        presentationMode.wrappedValue.dismiss()
-                    }
+                    if excess > 0.009 { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(selectedArtist == nil)
+                .disabled(!canSave)
             }
         }
         .padding(24).frame(width: 460)
         .ssModalSurface()
-        .ssModalSurface()
+        .alert("Enregistrer un trop-perçu ?", isPresented: $confirmingOverpayment) {
+            Button("Enregistrer le trop-perçu") { commit() }
+            Button("Corriger le montant", role: .cancel) {}
+        } message: {
+            Text(String(format: "Le montant déjà payé dépasse de %.2f DT le cachet convenu.", excess))
+        }
         .onAppear {
             artists = (try? Database.shared.artistChoices()) ?? []
             if let first = artists.first {
@@ -3538,6 +3599,12 @@ struct ArtistFeeForm: View {
                 agreedFee = String(format: "%.2f", first.fee)
             }
         }
+    }
+
+    private func commit() {
+        guard let artist = selectedArtist, let agreed = agreedValue, let paid = paidValue else { return }
+        save(artist.id, artist.name, artist.fee, agreed, paid)
+        presentationMode.wrappedValue.dismiss()
     }
 }
 
@@ -3547,28 +3614,57 @@ struct ArtistFeeEditForm: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var amount = ""
     @State private var note = ""
+    @State private var confirmingOverpayment = false
+
+    private var newFee: Double? { parsedAmount(amount, allowEmpty: false) }
+    private var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    // Trop-perçu qui résulterait du nouveau cachet, au-delà de celui qui existe déjà.
+    private var resultingExcess: Double {
+        guard let value = newFee else { return 0 }
+        return max(0, fee.paidAmount - value)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Modifier le cachet — \(fee.artistName)").font(.title2.bold())
-            Text(String(format: "Ancien cachet : %.2f DT", fee.agreedFee))
+            Text(String(format: "Ancien cachet : %.2f DT • Déjà payé : %.2f DT", fee.agreedFee, fee.paidAmount))
                 .foregroundColor(.secondary)
             TextField("Nouveau cachet convenu (DT)", text: $amount)
-            TextField("Motif de la modification", text: $note)
+            TextField("Motif de la modification *", text: $note)
+            if newFee == nil {
+                Text("Cachet invalide : saisissez un nombre positif.")
+                    .font(.caption).foregroundColor(SSTheme.danger)
+            } else if !hasNote {
+                Text("Le motif est obligatoire : il est conservé dans l'historique du cachet.")
+                    .font(.caption).foregroundColor(SSTheme.textSecondary)
+            }
+            SSOverpaymentNotice(excess: resultingExcess,
+                detail: "Le nouveau cachet est inférieur aux sommes déjà versées. La différence apparaîtra comme trop-perçu.")
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    save(Double(amount.replacingOccurrences(of: ",", with: ".")) ?? fee.agreedFee, note)
-                    presentationMode.wrappedValue.dismiss()
+                    if resultingExcess > fee.overpayment + 0.009 { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled((Double(amount.replacingOccurrences(of: ",", with: ".")) ?? -1) < fee.paidAmount)
+                .disabled(newFee == nil || !hasNote)
             }
         }
         .padding(24).frame(width: 440)
         .ssModalSurface()
+        .alert("Créer un trop-perçu ?", isPresented: $confirmingOverpayment) {
+            Button("Confirmer le nouveau cachet") { commit() }
+            Button("Corriger", role: .cancel) {}
+        } message: {
+            Text(String(format: "Avec ce cachet, l'artiste aura reçu %.2f DT de plus que le montant convenu.", resultingExcess))
+        }
         .onAppear { amount = String(format: "%.2f", fee.agreedFee) }
+    }
+
+    private func commit() {
+        guard let value = newFee, hasNote else { return }
+        save(value, note.trimmingCharacters(in: .whitespacesAndNewlines))
+        presentationMode.wrappedValue.dismiss()
     }
 }
 
@@ -3583,6 +3679,10 @@ struct ArtistFeeHistoryView: View {
             Text(String(format: "Cachet actuel : %.2f DT • Payé : %.2f DT • Reste : %.2f DT",
                         fee.agreedFee, fee.paidAmount, fee.remaining))
                 .font(.caption).foregroundColor(.secondary)
+            if fee.overpayment > 0.009 {
+                Label(String(format: "Trop-perçu : %.2f DT", fee.overpayment), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
+            }
             if rows.isEmpty {
                 Text("Aucun mouvement enregistré pour le moment.")
                     .foregroundColor(.secondary)
@@ -3609,17 +3709,22 @@ struct ArtistFeeHistoryView: View {
 
 struct ArtistFeePaymentForm: View {
     let fee: EventArtistFee
-    let save: (Double) -> Void
+    let save: (Double, String) -> Void
     @Environment(\.presentationMode) private var presentationMode
     @State private var paymentAmount = ""
+    @State private var note = ""
+    @State private var confirmingOverpayment = false
 
-    private var parsedAmount: Double? {
-        Double(paymentAmount.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
-    }
+    private var enteredAmount: Double? { parsedAmount(paymentAmount, allowEmpty: false) }
     private var remaining: Double { max(0, fee.agreedFee - fee.paidAmount) }
     private var isValid: Bool {
-        guard let amount = parsedAmount else { return false }
-        return amount > 0 && amount <= remaining + 0.0001
+        guard let amount = enteredAmount else { return false }
+        return amount > 0
+    }
+    // Part du versement qui dépasse le reste à payer (même règle que le module Rémunérations).
+    private var excess: Double {
+        guard let amount = enteredAmount else { return 0 }
+        return max(0, amount - remaining)
     }
 
     var body: some View {
@@ -3632,15 +3737,15 @@ struct ArtistFeePaymentForm: View {
             Text(String(format: "Reste à payer : %.2f DT", remaining))
                 .fontWeight(.semibold)
             TextField("Montant du nouveau versement (DT)", text: $paymentAmount)
+            TextField("Note / mode de paiement (facultatif)", text: $note)
             Text("Saisissez uniquement le montant que vous versez maintenant.")
                 .font(.caption).foregroundColor(.secondary)
+            SSOverpaymentNotice(excess: excess)
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    guard let amount = parsedAmount, isValid else { return }
-                    save(amount)
-                    presentationMode.wrappedValue.dismiss()
+                    if excess > 0.009 { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!isValid)
@@ -3648,6 +3753,19 @@ struct ArtistFeePaymentForm: View {
         }
         .padding(24).frame(width: 440)
         .ssModalSurface()
+        .alert("Verser plus que le reste à payer ?", isPresented: $confirmingOverpayment) {
+            Button("Enregistrer le trop-perçu") { commit() }
+            Button("Corriger le montant", role: .cancel) {}
+        } message: {
+            Text(String(format: "Ce versement dépasse le reste à payer de %.2f DT. L'excédent sera enregistré comme trop-perçu.", excess))
+        }
+        .onAppear { paymentAmount = remaining > 0.009 ? String(format: "%.2f", remaining) : "" }
+    }
+
+    private func commit() {
+        guard let amount = enteredAmount, amount > 0 else { return }
+        save(amount, note)
+        presentationMode.wrappedValue.dismiss()
     }
 }
 
@@ -3788,6 +3906,9 @@ struct RemunerationView: View {
     private var totalDue: Double { rows.reduce(0) { $0 + $1.agreedFee } }
     private var totalPaid: Double { rows.reduce(0) { $0 + $1.paidAmount } }
     private var totalRemaining: Double { rows.reduce(0) { $0 + $1.remaining } }
+    // Trop-perçus (option A) : affichés à part, jamais déduits en silence du reste à payer des autres personnes.
+    private var totalOverpaid: Double { rows.reduce(0) { $0 + $1.overpayment } }
+    private var overpaidCount: Int { rows.filter { $0.overpayment > 0.009 }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -3813,6 +3934,14 @@ struct RemunerationView: View {
                 FinanceMetric(title: "Total convenu", value: totalDue, tint: .blue)
                 FinanceMetric(title: "Total déjà payé", value: totalPaid, tint: SSTheme.success)
                 FinanceMetric(title: "Reste à payer", value: totalRemaining, tint: SSTheme.warning)
+            }
+            if totalOverpaid > 0.009 {
+                Label(String(format: "Trop-perçus enregistrés : %.2f DT (%d rémunération(s)). Ils sont inclus dans « Total déjà payé » et ne réduisent pas le reste à payer.",
+                             totalOverpaid, overpaidCount),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundColor(SSTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let errorMessage = errorMessage {
                 Text(errorMessage).foregroundColor(SSTheme.danger)
@@ -3864,14 +3993,22 @@ struct RemunerationView: View {
                 Text("•")
                 Text(String(format: "Payé %.2f DT", item.paidAmount))
                 Text("•")
-                Text(String(format: "Reste %.2f DT", item.remaining))
-                    .foregroundColor(item.remaining > 0.009 ? SSTheme.warning : SSTheme.success)
+                if item.overpayment > 0.009 {
+                    Text(String(format: "Trop-perçu %.2f DT", item.overpayment))
+                        .foregroundColor(SSTheme.warning)
+                } else {
+                    Text(String(format: "Reste %.2f DT", item.remaining))
+                        .foregroundColor(item.remaining > 0.009 ? SSTheme.warning : SSTheme.success)
+                }
                 Spacer()
                 Button("Historique") { historyRecord = item }
                     .buttonStyle(.bordered).controlSize(.small)
                 if item.remaining > 0.009 {
                     Button("Enregistrer un versement") { selectedRecord = item }
                         .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                } else if item.overpayment > 0.009 {
+                    Label("Trop-perçu", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundColor(SSTheme.warning)
                 } else {
                     Label("Réglé", systemImage: "checkmark.circle.fill")
                         .font(.caption).foregroundColor(SSTheme.success)
@@ -3901,12 +4038,16 @@ struct RemunerationBatchPaymentForm: View {
     @State private var amounts: [String: String] = [:]
     @State private var note = "Paiement groupé"
     @State private var errorMessage: String?
+    @State private var confirmingOverpayment = false
+
+    private func enteredAmount(for record: RemunerationRecord) -> Double? {
+        guard let raw = amounts[record.id] else { return nil }
+        return parsedAmount(raw, allowEmpty: false)
+    }
 
     private var payments: [RemunerationBatchPayment] {
         records.compactMap { record in
-            guard let raw = amounts[record.id],
-                  let value = Double(raw.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)),
-                  value.isFinite, value > 0 else { return nil }
+            guard let value = enteredAmount(for: record), value > 0 else { return nil }
             return RemunerationBatchPayment(id: record.id, source: record.source,
                 sourceID: record.sourceID, amount: value, note: note.isEmpty ? "Paiement groupé" : note)
         }
@@ -3915,10 +4056,18 @@ struct RemunerationBatchPaymentForm: View {
     private var invalidAmountExists: Bool {
         records.contains { record in
             guard let raw = amounts[record.id], !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-            guard let value = Double(raw.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) else { return true }
-            return !value.isFinite || value <= 0
+            guard let value = parsedAmount(raw, allowEmpty: false) else { return true }
+            return value <= 0
         }
     }
+
+    // Trop-perçu créé par la ligne saisie (option A : accepté après confirmation).
+    private func excess(for record: RemunerationRecord) -> Double {
+        guard let value = enteredAmount(for: record) else { return 0 }
+        return max(0, value - record.remaining)
+    }
+    private var overpaidLines: [RemunerationRecord] { records.filter { excess(for: $0) > 0.009 } }
+    private var totalExcess: Double { records.reduce(0) { $0 + excess(for: $1) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3940,6 +4089,7 @@ struct RemunerationBatchPaymentForm: View {
                                     .font(.caption.monospacedDigit()).foregroundColor(SSTheme.warning)
                             }
                             TextField("Montant à verser (DT)", text: amountBinding(for: record))
+                            SSOverpaymentNotice(excess: excess(for: record))
                         }
                         .padding(10).ssCard(padding: 0, radius: 9)
                     }
@@ -3960,6 +4110,14 @@ struct RemunerationBatchPaymentForm: View {
             }
         }
         .padding(22).frame(width: 560, height: 560)
+        .alert("Enregistrer des trop-perçus ?", isPresented: $confirmingOverpayment) {
+            Button("Enregistrer les versements") { commit() }
+            Button("Corriger les montants", role: .cancel) {}
+        } message: {
+            Text(String(format: "%d versement(s) dépassent le reste à payer, pour un trop-perçu total de %.2f DT : %@.",
+                        overpaidLines.count, totalExcess,
+                        overpaidLines.map { $0.personName }.joined(separator: ", ")))
+        }
         .onAppear {
             amounts = Dictionary(uniqueKeysWithValues: records.map { ($0.id, "") })
         }
@@ -3974,6 +4132,14 @@ struct RemunerationBatchPaymentForm: View {
             errorMessage = "Vérifiez les montants saisis avant de continuer."
             return
         }
+        if !overpaidLines.isEmpty {
+            confirmingOverpayment = true
+        } else {
+            commit()
+        }
+    }
+
+    private func commit() {
         do {
             try onSave(payments)
             presentationMode.wrappedValue.dismiss()
@@ -4007,6 +4173,11 @@ struct RemunerationHistoryView: View {
                     Text("Cachet convenu").font(.caption).foregroundColor(SSTheme.textSecondary)
                     Text(String(format: "%.2f DT", record.agreedFee)).font(.title3.bold())
                 }
+            }
+            if record.overpayment > 0.009 {
+                Label(String(format: "Trop-perçu : %.2f DT versés au-delà du montant convenu.", record.overpayment),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
             }
             Divider()
             if let errorMessage = errorMessage {
@@ -4061,13 +4232,17 @@ struct RemunerationPaymentForm: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var errorMessage: String?
+    @State private var confirmingOverpayment = false
 
-    private var amount: Double? {
-        Double(amountText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
-    }
+    private var amount: Double? { parsedAmount(amountText, allowEmpty: false) }
     private var isValid: Bool {
         guard let amount = amount else { return false }
-        return amount.isFinite && amount > 0
+        return amount > 0
+    }
+    // Part du versement qui dépasse le reste à payer (option A : acceptée après confirmation).
+    private var excess: Double {
+        guard let amount = amount else { return 0 }
+        return max(0, amount - record.remaining)
     }
 
     var body: some View {
@@ -4081,6 +4256,7 @@ struct RemunerationPaymentForm: View {
                 .fontWeight(.semibold).foregroundColor(SSTheme.warning)
             TextField("Montant versé maintenant (DT)", text: $amountText)
             TextField("Note / mode de paiement (facultatif)", text: $note)
+            SSOverpaymentNotice(excess: excess)
             if let errorMessage = errorMessage {
                 Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
             }
@@ -4094,14 +4270,29 @@ struct RemunerationPaymentForm: View {
         }
         .padding(24).frame(width: 460)
         .ssModalSurface()
+        .alert("Verser plus que le reste à payer ?", isPresented: $confirmingOverpayment) {
+            Button("Enregistrer le trop-perçu") { commit() }
+            Button("Corriger le montant", role: .cancel) {}
+        } message: {
+            Text(String(format: "Ce versement dépasse le reste à payer de %.2f DT. L'excédent sera enregistré comme trop-perçu.", excess))
+        }
         .onAppear { amountText = String(format: "%.2f", record.remaining) }
     }
 
     private func save() {
-        guard let value = amount, isValid else {
+        guard amount != nil, isValid else {
             errorMessage = "Saisissez un montant valide, supérieur à zéro."
             return
         }
+        if excess > 0.009 {
+            confirmingOverpayment = true
+        } else {
+            commit()
+        }
+    }
+
+    private func commit() {
+        guard let value = amount, isValid else { return }
         do {
             try onSave(value, note.isEmpty ? "Versement enregistré" : note)
             presentationMode.wrappedValue.dismiss()
