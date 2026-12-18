@@ -775,6 +775,9 @@ final class Database {
         }
         // Attente courte si le fichier est momentanément verrouillé, au lieu d'une erreur immédiate.
         sqlite3_busy_timeout(db, 3000)
+        // Sauvegarde automatique (au plus une par jour), faite AVANT toute migration.
+        // Une erreur de sauvegarde n'empêche jamais le démarrage.
+        performAutomaticBackupIfNeeded()
         let sql = """
         PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS artists (
@@ -1740,6 +1743,107 @@ final class Database {
         let rentals = scalar("SELECT COALESCE(SUM(rental_amount + delivery_amount + installation_amount),0) FROM equipment_rentals WHERE event_id = ?")
         let artists = scalar("SELECT COALESCE(SUM(MAX(agreed_fee, paid_amount)),0) FROM artist_fees WHERE event_id = ?")
         return (expenses, staff, rentals, artists)
+    }
+
+    // MARK: - Sauvegardes
+
+    static let backupFolderName = "Sauvegardes"
+    static let automaticBackupPrefix = "seven-skies-"
+    static let automaticBackupRetention = 14
+
+    /// Dossier des sauvegardes automatiques : à côté de la base ouverte.
+    var backupFolderURL: URL {
+        URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+            .appendingPathComponent(Self.backupFolderName, isDirectory: true)
+    }
+
+    /// Nom d'une sauvegarde automatique : seven-skies-AAAA-MM-JJ_HHmmss.sqlite (le tri alphabétique est chronologique).
+    static func isAutomaticBackupName(_ name: String) -> Bool {
+        guard name.hasPrefix(automaticBackupPrefix), name.hasSuffix(".sqlite") else { return false }
+        let stamp = Array(name.dropFirst(automaticBackupPrefix.count).dropLast(".sqlite".count))
+        guard stamp.count == 17 else { return false }
+        for (index, character) in stamp.enumerated() {
+            switch index {
+            case 4, 7: if character != "-" { return false }
+            case 10: if character != "_" { return false }
+            default: if !character.isASCII || !character.isNumber { return false }
+            }
+        }
+        return true
+    }
+
+    /// Vrai si une sauvegarde automatique existe déjà pour ce jour (AAAA-MM-JJ).
+    static func hasAutomaticBackup(forDay day: String, in names: [String]) -> Bool {
+        names.contains { isAutomaticBackupName($0) && $0.hasPrefix(automaticBackupPrefix + day + "_") }
+    }
+
+    /// Sauvegardes automatiques à supprimer pour n'en garder que les `keep` plus récentes.
+    /// Seuls les fichiers au format exact des sauvegardes automatiques sont concernés.
+    static func automaticBackupsToDelete(_ names: [String], keep: Int) -> [String] {
+        let backups = names.filter { isAutomaticBackupName($0) }.sorted()
+        guard backups.count > max(0, keep) else { return [] }
+        return Array(backups.prefix(backups.count - max(0, keep)))
+    }
+
+    /// Copie cohérente de la base ouverte (API de sauvegarde SQLite), même pendant l'utilisation.
+    func backupDatabase(to url: URL) throws {
+        guard db != nil else { throw dbError("La base n'est pas ouverte.") }
+        let target = url.standardizedFileURL
+        guard target.path != URL(fileURLWithPath: databasePath).standardizedFileURL.path else {
+            throw dbError("La sauvegarde ne peut pas remplacer la base en cours d'utilisation.")
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Copie écrite d'abord dans un fichier temporaire, puis mise en place : un échec ne laisse jamais de copie partielle.
+        let temporary = target.deletingLastPathComponent()
+            .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
+        var destination: OpaquePointer?
+        guard sqlite3_open(temporary.path, &destination) == SQLITE_OK else {
+            sqlite3_close(destination)
+            try? fm.removeItem(at: temporary)
+            throw dbError("Impossible de créer le fichier de sauvegarde.")
+        }
+        var completed = false
+        if let backup = sqlite3_backup_init(destination, "main", db, "main") {
+            let stepResult = sqlite3_backup_step(backup, -1)
+            let finishResult = sqlite3_backup_finish(backup)
+            completed = stepResult == SQLITE_DONE && finishResult == SQLITE_OK
+        }
+        sqlite3_close(destination)
+        guard completed else {
+            try? fm.removeItem(at: temporary)
+            throw dbError("La sauvegarde de la base n'a pas pu être terminée.")
+        }
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(target, withItemAt: temporary)
+        } else {
+            try fm.moveItem(at: temporary, to: target)
+        }
+    }
+
+    private func performAutomaticBackupIfNeeded() {
+        let fm = FileManager.default
+        // Base neuve (fichier vide) : rien à sauvegarder.
+        let size = ((try? fm.attributesOfItem(atPath: databasePath))?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else { return }
+        do {
+            let folder = backupFolderURL
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone.current
+            formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+            let stamp = formatter.string(from: Date())
+            let existing = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            guard !Self.hasAutomaticBackup(forDay: String(stamp.prefix(10)), in: existing) else { return }
+            try backupDatabase(to: folder.appendingPathComponent(Self.automaticBackupPrefix + stamp + ".sqlite"))
+            let updated = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in Self.automaticBackupsToDelete(updated, keep: Self.automaticBackupRetention) {
+                try? fm.removeItem(at: folder.appendingPathComponent(name))
+            }
+        } catch {
+            NSLog("Seven Skies Manager : sauvegarde automatique impossible — %@", error.localizedDescription)
+        }
     }
 
     func counts() -> (artists: Int, clients: Int) {
