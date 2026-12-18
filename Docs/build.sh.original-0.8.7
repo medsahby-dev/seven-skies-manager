@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+APP_NAME="Seven Skies Manager"
+BUILD_DIR="$ROOT/build"
+APP="$BUILD_DIR/$APP_NAME.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ROOT/Resources/SevenSkiesLogo.jpeg" "$APP/Contents/Resources/SevenSkiesLogo.jpeg"
+if [ -f "$ROOT/Resources/SevenSkiesBandPhoto.png" ]; then
+  cp "$ROOT/Resources/SevenSkiesBandPhoto.png" "$APP/Contents/Resources/SevenSkiesBandPhoto.png"
+fi
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Seven Skies Manager</string>
+<key>CFBundleDisplayName</key><string>Seven Skies Manager</string>
+<key>CFBundleIdentifier</key><string>com.sevenskies.manager</string>
+<key>CFBundleVersion</key><string>0.8.7</string>
+<key>CFBundleShortVersionString</key><string>0.8.7</string>
+<key>CFBundleExecutable</key><string>SevenSkiesManager</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
+PLIST
+echo "Compilation Seven Skies Manager 0.8.7..."
+swiftc -parse-as-library -target x86_64-apple-macosx12.0 \
+-framework SwiftUI -framework AppKit -lsqlite3 \
+"$ROOT/Sources/SevenSkiesManager.swift" \
+-o "$APP/Contents/MacOS/SevenSkiesManager"
+echo "Build terminé: $APP"

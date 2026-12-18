@@ -1,0 +1,4276 @@
+import SwiftUI
+import AppKit
+import SQLite3
+
+private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+// MARK: - Seven Skies Design System 1.0
+// Palette centrale : bleu nuit, ardoise et turquoise.
+// Les composants métier et les accès SQLite restent indépendants du thème.
+enum SSTheme {
+    // Seven Skies Premium Light: navigation graphite, surfaces lumineuses, accent turquoise.
+    static let background = Color(red: 232/255, green: 236/255, blue: 238/255) // #E8ECEE
+    static let sidebar = Color(red: 38/255, green: 52/255, blue: 58/255)       // #26343A
+    static let surface = Color.white
+    static let surfaceElevated = Color(red: 248/255, green: 250/255, blue: 251/255)
+    static let input = Color.white
+    static let accent = Color(red: 53/255, green: 185/255, blue: 176/255)      // #35B9B0
+    static let accentSoft = accent.opacity(0.14)
+    static let border = Color(red: 205/255, green: 215/255, blue: 219/255)
+    static let textPrimary = Color(red: 38/255, green: 50/255, blue: 56/255)   // #263238
+    static let textSecondary = Color(red: 85/255, green: 101/255, blue: 108/255)
+    static let success = Color(red: 0.12, green: 0.57, blue: 0.40)
+    static let warning = Color(red: 0.72, green: 0.43, blue: 0.08)
+    static let danger = Color(red: 0.78, green: 0.22, blue: 0.22)
+}
+
+private struct SSDropdownOption<Value: Hashable>: Identifiable {
+    let title: String
+    let value: Value
+    var id: Value { value }
+}
+
+private struct SSDropdown<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [SSDropdownOption<Value>]
+    @State private var isPresented = false
+
+    private var selectedTitle: String {
+        options.first(where: { $0.value == selection })?.title ?? title
+    }
+
+    var body: some View {
+        Button { isPresented.toggle() } label: {
+            HStack(spacing: 8) {
+                Text(selectedTitle)
+                    .foregroundColor(SSTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(SSTheme.accent)
+            }
+            .padding(.horizontal, 11)
+            .frame(minHeight: 36)
+            .background(SSTheme.surface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(SSTheme.border, lineWidth: 1))
+            .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(spacing: 3) {
+                ForEach(options) { option in
+                    Button {
+                        selection = option.value
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(option.title)
+                                .foregroundColor(SSTheme.textPrimary)
+                            Spacer()
+                            if option.value == selection {
+                                Image(systemName: "checkmark")
+                                    .foregroundColor(SSTheme.accent)
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(option.value == selection ? SSTheme.accentSoft : Color.clear)
+                        .cornerRadius(6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(7)
+            .frame(minWidth: 220)
+            .background(SSTheme.surface)
+        }
+    }
+}
+
+// Neutralisation renforcée du focus ring natif AppKit.
+private struct SSFocusRingSuppressor: NSViewRepresentable {
+
+    func makeNSView(context: Context) -> NSView {
+        let view = SSFocusProbeView()
+        view.frame = .zero
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        SSFocusProbeView.suppress(in: nsView.window?.contentView)
+    }
+
+    fileprivate static func disableNativeFocusRings(in view: NSView) {
+        if let textField = view as? NSTextField {
+            textField.focusRingType = .none
+        }
+
+        for subview in view.subviews {
+            disableNativeFocusRings(in: subview)
+        }
+    }
+}
+
+private final class SSFocusProbeView: NSView {
+
+    static func suppress(in root: NSView?) {
+        guard let root = root else { return }
+
+        if Thread.isMainThread {
+            SSFocusRingSuppressor.disableNativeFocusRings(in: root)
+        } else {
+            DispatchQueue.main.async {
+                SSFocusRingSuppressor.disableNativeFocusRings(in: root)
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        Self.suppress(in: window?.contentView)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        Self.suppress(in: window?.contentView)
+    }
+
+    override func layout() {
+        super.layout()
+        Self.suppress(in: window?.contentView)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+private struct SSInputFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .font(.system(size: 14, weight: .regular))
+            .foregroundColor(SSTheme.textPrimary)
+            .background(SSTheme.input)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(SSTheme.border, lineWidth: 1)
+            )
+            .cornerRadius(8)
+            .background(SSFocusRingSuppressor().frame(width: 0, height: 0))
+    }
+}
+
+private struct SSGroupBoxStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            configuration.label
+                .font(.headline)
+                .foregroundColor(SSTheme.textPrimary)
+            configuration.content
+                .foregroundColor(SSTheme.textPrimary)
+        }
+        .padding(12)
+        .background(SSTheme.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(SSTheme.border, lineWidth: 1)
+        )
+        .cornerRadius(11)
+    }
+}
+
+private struct SSCardModifier: ViewModifier {
+    var padding: CGFloat = 18
+    var radius: CGFloat = 15
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(SSTheme.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .stroke(SSTheme.border, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+    }
+}
+
+extension View {
+    func ssCard(padding: CGFloat = 18, radius: CGFloat = 15) -> some View {
+        modifier(SSCardModifier(padding: padding, radius: radius))
+    }
+}
+
+// Thème explicite pour les feuilles et formulaires SwiftUI sur macOS 12.
+private struct SSModalSurfaceModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, .light)
+            .textFieldStyle(SSInputFieldStyle())
+            .groupBoxStyle(SSGroupBoxStyle())
+            .tint(SSTheme.accent)
+            .foregroundColor(SSTheme.textPrimary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SSTheme.background.ignoresSafeArea())
+    }
+}
+
+extension View {
+    func ssModalSurface() -> some View {
+        modifier(SSModalSurfaceModifier())
+    }
+}
+
+// Typographie commune aux fenêtres : titres et intertitres lisibles, sans surcharge.
+private struct SSModalTitleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 22, weight: .bold))
+            .foregroundColor(SSTheme.textPrimary)
+    }
+}
+
+private struct SSModalSectionModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 12, weight: .semibold))
+            
+            .foregroundColor(SSTheme.textSecondary)
+    }
+}
+
+extension View {
+    func ssModalTitle() -> some View { modifier(SSModalTitleModifier()) }
+    func ssModalSection() -> some View { modifier(SSModalSectionModifier()) }
+}
+
+// Variante compacte : laisse la fiche client déterminer sa hauteur selon son contenu.
+private struct SSCompactModalSurfaceModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, .light)
+            .textFieldStyle(SSInputFieldStyle())
+            .groupBoxStyle(SSGroupBoxStyle())
+            .tint(SSTheme.accent)
+            .foregroundColor(SSTheme.textPrimary)
+            .background(SSTheme.background.ignoresSafeArea())
+    }
+}
+
+extension View {
+    func ssCompactModalSurface() -> some View {
+        modifier(SSCompactModalSurfaceModifier())
+    }
+}
+
+
+// Normalise les saisies horaires courtes : 21 -> 21:00, 2130 -> 21:30, 930 -> 09:30.
+private func normalizedClockTime(_ raw: String) -> String? {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.isEmpty { return "" }
+    let digits = value.replacingOccurrences(of: ":", with: "")
+    guard digits.allSatisfy({ $0.isNumber }), digits.count <= 4 else { return nil }
+    let hourText: String
+    let minuteText: String
+    if value.contains(":") {
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        hourText = String(parts[0]); minuteText = String(parts[1])
+    } else if digits.count <= 2 {
+        hourText = digits; minuteText = "00"
+    } else if digits.count == 3 {
+        hourText = String(digits.prefix(1)); minuteText = String(digits.suffix(2))
+    } else {
+        hourText = String(digits.prefix(2)); minuteText = String(digits.suffix(2))
+    }
+    guard let hour = Int(hourText), let minute = Int(minuteText), (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+    return String(format: "%02d:%02d", hour, minute)
+}
+
+
+@main
+struct SevenSkiesManagerApp: App {
+    var body: some Scene {
+        WindowGroup {
+            SplashRootView()
+                .frame(minWidth: 1000, idealWidth: 1200, minHeight: 650, idealHeight: 720)
+        }
+        .windowStyle(.titleBar)
+    }
+}
+
+// Écran unique de démarrage : initialisation SQLite réelle, puis ouverture du tableau de bord.
+struct SplashRootView: View {
+    @State private var progress: CGFloat = 0.08
+    @State private var status = "Préparation de l’application…"
+    @State private var isReady = false
+    @State private var didStart = false
+    @State private var startupError: String?
+    @State private var glow = false
+
+    private let navy = Color(red: 16/255, green: 43/255, blue: 58/255)
+    private let teal = SSTheme.accent
+
+    var body: some View {
+        ZStack {
+            background
+
+            if isReady {
+                MainView()
+                    .transition(.opacity)
+            } else {
+                splashContent
+                    .transition(.opacity)
+            }
+        }
+        .onAppear {
+            guard !didStart else { return }
+            didStart = true
+            startInitialization()
+        }
+    }
+
+    private var background: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: [navy, SSTheme.sidebar, navy],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                Circle()
+                    .fill(teal.opacity(glow ? 0.12 : 0.045))
+                    .frame(width: 430, height: 430)
+                    .blur(radius: 105)
+                    .offset(x: -proxy.size.width * 0.30, y: -proxy.size.height * 0.30)
+                    .animation(.easeInOut(duration: 5).repeatForever(autoreverses: true), value: glow)
+
+                Circle()
+                    .fill(SSTheme.accent.opacity(0.07))
+                    .frame(width: 360, height: 360)
+                    .blur(radius: 110)
+                    .offset(x: proxy.size.width * 0.34, y: proxy.size.height * 0.28)
+
+                WaveAccent()
+                    .stroke(teal.opacity(0.10), lineWidth: 1)
+                    .padding(.horizontal, -80)
+                    .padding(.vertical, 30)
+            }
+            .clipped()
+            .ignoresSafeArea()
+        }
+    }
+
+    private var splashContent: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 35)
+
+            ZStack {
+                Circle()
+                    .fill(teal.opacity(glow ? 0.13 : 0.05))
+                    .frame(width: 190, height: 190)
+                    .blur(radius: 35)
+
+                if let url = Bundle.main.url(forResource: "SevenSkiesLogo", withExtension: "jpeg"),
+                   let logo = NSImage(contentsOf: url) {
+                    Image(nsImage: logo)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 150, height: 150)
+                        .shadow(color: teal.opacity(0.22), radius: 18)
+                }
+            }
+            .padding(.bottom, 27)
+
+            Text("SEVEN SKIES MANAGER")
+                .font(.system(size: 30, weight: .semibold, design: .default))
+                
+                .foregroundColor(.white)
+                .minimumScaleFactor(0.8)
+                .lineLimit(1)
+
+            HStack(spacing: 16) {
+                Rectangle().fill(Color(red: 0.72, green: 0.61, blue: 0.37).opacity(0.75))
+                    .frame(width: 38, height: 1)
+                Text("MUSIC MANAGEMENT SUITE")
+                    .font(.system(size: 12, weight: .medium, design: .default))
+                    
+                    .foregroundColor(teal)
+                Rectangle().fill(Color(red: 0.72, green: 0.61, blue: 0.37).opacity(0.75))
+                    .frame(width: 38, height: 1)
+            }
+            .padding(.top, 15)
+
+            Spacer().frame(height: 58)
+
+            VStack(spacing: 13) {
+                HStack {
+                    Text(startupError == nil ? status : "Le démarrage a rencontré un problème")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundColor(.white.opacity(0.68))
+                    Spacer()
+                    if startupError == nil {
+                        Text("\(Int(progress * 100)) %")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundColor(teal.opacity(0.9))
+                    }
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.10))
+                        Capsule()
+                            .fill(LinearGradient(colors: [teal, Color(red: 0.34, green: 0.72, blue: 0.88)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(4, geo.size.width * progress))
+                            .shadow(color: teal.opacity(0.25), radius: 7)
+                    }
+                }
+                .frame(height: 4)
+
+                if let startupError = startupError {
+                    Text(startupError)
+                        .font(.system(size: 10))
+                        .foregroundColor(Color(red: 1.0, green: 0.68, blue: 0.62))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: 390)
+
+            Spacer()
+
+            VStack(spacing: 5) {
+                Text("Développé par Mohamed Sahby Mouakhar")
+                    .font(.system(size: 9, weight: .regular))
+                    .foregroundColor(.white.opacity(0.38))
+                Text("© 2026 Mohamed Sahby Mouakhar. Tous droits réservés.")
+                    .font(.system(size: 8, weight: .regular))
+                    .foregroundColor(.white.opacity(0.25))
+            }
+            .padding(.bottom, 22)
+        }
+        .padding(.horizontal, 50)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            glow = true
+        }
+    }
+
+    private func startInitialization() {
+        withAnimation(.easeInOut(duration: 0.35)) {
+            progress = 0.22
+            status = "Initialisation de la base de données…"
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try Database.shared.initialize()
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        progress = 1.0
+                        status = "Votre espace de travail est prêt"
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        withAnimation(.easeInOut(duration: 0.55)) {
+                            isReady = true
+                        }
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    startupError = error.localizedDescription
+                    status = "Initialisation impossible"
+                }
+            }
+        }
+    }
+}
+
+private struct WaveAccent: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let mid = rect.height * 0.52
+        path.move(to: CGPoint(x: rect.minX, y: mid))
+        path.addCurve(to: CGPoint(x: rect.maxX, y: mid - 25),
+                      control1: CGPoint(x: rect.width * 0.28, y: mid - 95),
+                      control2: CGPoint(x: rect.width * 0.68, y: mid + 75))
+        path.move(to: CGPoint(x: rect.minX, y: mid + 34))
+        path.addCurve(to: CGPoint(x: rect.maxX, y: mid + 8),
+                      control1: CGPoint(x: rect.width * 0.30, y: mid - 28),
+                      control2: CGPoint(x: rect.width * 0.70, y: mid + 110))
+        return path
+    }
+}
+
+
+
+enum AppSection: String, CaseIterable, Identifiable {
+    case dashboard = "Tableau de bord"
+    case agenda = "Agenda"
+    case bookings = "Prestations"
+    case clients = "Clients"
+    case artists = "Artistes"
+    case music = "Répertoire musical"
+    case finances = "Finances"
+    case remunerations = "Rémunérations"
+    case documents = "Documents"
+    case settings = "Paramètres"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .agenda: return "calendar"
+        case .bookings: return "music.note"
+        case .clients: return "person.2"
+        case .artists: return "person.3"
+        case .music: return "music.note.list"
+        case .finances: return "chart.bar"
+        case .remunerations: return "wallet"
+        case .documents: return "doc.text"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct Artist: Identifiable {
+    let id: Int
+    let name: String
+    let role: String
+    let phone: String
+    let fee: Double
+}
+
+struct Client: Identifiable {
+    let id: Int
+    let name: String
+    let phone: String
+    let email: String
+    let notes: String
+}
+
+struct MusicEvent: Identifiable {
+    let id: Int
+    let title: String
+    let eventDate: String
+    let venue: String
+    let startTime: String
+    let endTime: String
+    let venueAddress: String
+    let artistNames: [String]
+    let clientID: Int?
+    let clientName: String
+    let totalAmount: Double
+    let deposit: Double
+    let status: String
+    var balance: Double { totalAmount - deposit }
+}
+
+struct EventArtistFee: Identifiable {
+    let id: Int
+    let artistID: Int
+    let artistName: String
+    let defaultFee: Double
+    let agreedFee: Double
+    let paidAmount: Double
+    var remaining: Double { max(0, agreedFee - paidAmount) }
+}
+
+struct RemunerationRecord: Identifiable {
+    let id: String
+    let source: String
+    let sourceID: Int
+    let eventTitle: String
+    let eventDate: String
+    let personName: String
+    let role: String
+    let agreedFee: Double
+    let paidAmount: Double
+    var remaining: Double { max(0, agreedFee - paidAmount) }
+}
+
+struct ArtistFeeHistoryEntry: Identifiable {
+    let id: Int
+    let entryType: String
+    let amount: Double
+    let note: String
+    let createdAt: String
+}
+
+struct RemunerationHistoryEntry: Identifiable {
+    let id: Int
+    let amount: Double
+    let note: String
+    let paidAt: String
+}
+
+struct RemunerationBatchPayment: Identifiable {
+    let id: String
+    let source: String
+    let sourceID: Int
+    let amount: Double
+    let note: String
+}
+
+struct EventExpense: Identifiable {
+    let id: Int
+    let category: String
+    let description: String
+    let supplier: String
+    let amount: Double
+    let paymentStatus: String
+}
+
+struct EventRefund: Identifiable {
+    let id: Int
+    let eventID: Int
+    let amount: Double
+    let note: String
+    let refundDate: String
+    let createdAt: String
+}
+
+final class Database {
+    static let shared = Database()
+    private var db: OpaquePointer?
+    private init() {}
+
+    func initialize() throws {
+        let fm = FileManager.default
+        let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                 appropriateFor: nil, create: true)
+        let folder = support.appendingPathComponent("SevenSkiesManager", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("seven-skies.sqlite")
+        guard sqlite3_open(url.path, &db) == SQLITE_OK else {
+            throw dbError("Impossible d'ouvrir la base SQLite.")
+        }
+        let sql = """
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS artists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL, role TEXT DEFAULT '', phone TEXT DEFAULT '',
+            cachet REAL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS clients (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL, phone TEXT DEFAULT '', email TEXT DEFAULT '',
+            notes TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL, event_date TEXT NOT NULL, venue TEXT DEFAULT '',
+            client_id INTEGER, total_amount REAL DEFAULT 0, deposit REAL DEFAULT 0,
+            status TEXT DEFAULT 'pending',
+            FOREIGN KEY(client_id) REFERENCES clients(id)
+        );
+        CREATE TABLE IF NOT EXISTS event_expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            category TEXT NOT NULL,
+            description TEXT NOT NULL,
+            supplier TEXT DEFAULT '',
+            amount REAL NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS staff_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            role TEXT DEFAULT '',
+            staff_type TEXT NOT NULL DEFAULT 'occasional',
+            phone TEXT DEFAULT '',
+            default_fee REAL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS event_staff (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            staff_member_id INTEGER,
+            staff_name TEXT NOT NULL,
+            role TEXT DEFAULT '',
+            staff_type TEXT NOT NULL,
+            agreed_fee REAL NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'pending',
+            paid_amount REAL NOT NULL DEFAULT 0,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+            FOREIGN KEY(staff_member_id) REFERENCES staff_members(id)
+        );
+        CREATE TABLE IF NOT EXISTS staff_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_staff_id INTEGER NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            note TEXT NOT NULL DEFAULT '',
+            paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_staff_id) REFERENCES event_staff(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS suppliers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            phone TEXT DEFAULT '',
+            notes TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS equipment_rentals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            supplier_id INTEGER,
+            supplier_name TEXT NOT NULL,
+            equipment_description TEXT NOT NULL,
+            rental_amount REAL NOT NULL DEFAULT 0,
+            delivery_amount REAL NOT NULL DEFAULT 0,
+            installation_amount REAL NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'pending',
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+            FOREIGN KEY(supplier_id) REFERENCES suppliers(id)
+        );
+        CREATE TABLE IF NOT EXISTS artist_fees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            artist_id INTEGER NOT NULL,
+            artist_name TEXT NOT NULL,
+            default_fee REAL NOT NULL DEFAULT 0,
+            agreed_fee REAL NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'pending',
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+            FOREIGN KEY(artist_id) REFERENCES artists(id)
+        );
+        CREATE TABLE IF NOT EXISTS artist_fee_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_fee_id INTEGER NOT NULL,
+            old_fee REAL NOT NULL,
+            new_fee REAL NOT NULL,
+            note TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(artist_fee_id) REFERENCES artist_fees(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS artist_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artist_fee_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            note TEXT DEFAULT '',
+            paid_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(artist_fee_id) REFERENCES artist_fees(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS event_refunds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            note TEXT NOT NULL DEFAULT '',
+            refund_date TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_refunds_event_id
+            ON event_refunds(event_id);
+        """
+        try execute(sql)
+        // Migration additive : conserve les anciennes lignes et ajoute le suivi des paiements.
+        let columns = try prepare("PRAGMA table_info(artist_fees)")
+        var hasPaidAmount = false
+        while sqlite3_step(columns) == SQLITE_ROW {
+            if string(columns, 1) == "paid_amount" { hasPaidAmount = true }
+        }
+        sqlite3_finalize(columns)
+        if !hasPaidAmount {
+            try execute("ALTER TABLE artist_fees ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0")
+        }
+
+        // Migration additive : suivi des versements du staff sans toucher aux anciennes affectations.
+        let staffColumns = try prepare("PRAGMA table_info(event_staff)")
+        var hasStaffPaidAmount = false
+        while sqlite3_step(staffColumns) == SQLITE_ROW {
+            if string(staffColumns, 1) == "paid_amount" { hasStaffPaidAmount = true }
+        }
+        sqlite3_finalize(staffColumns)
+        if !hasStaffPaidAmount {
+            try execute("ALTER TABLE event_staff ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0")
+        }
+        try execute("""
+            CREATE TABLE IF NOT EXISTS staff_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_staff_id INTEGER NOT NULL,
+                amount REAL NOT NULL CHECK(amount > 0),
+                note TEXT NOT NULL DEFAULT '',
+                paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(event_staff_id) REFERENCES event_staff(id) ON DELETE CASCADE
+            )
+        """)
+
+        // Migration additive pour l'agenda : les anciennes prestations restent intactes.
+        let eventColumns = try prepare("PRAGMA table_info(events)")
+        var existingEventColumns: Set<String> = []
+        while sqlite3_step(eventColumns) == SQLITE_ROW {
+            existingEventColumns.insert(string(eventColumns, 1))
+        }
+        sqlite3_finalize(eventColumns)
+
+        if !existingEventColumns.contains("start_time") {
+            try execute("ALTER TABLE events ADD COLUMN start_time TEXT NOT NULL DEFAULT ''")
+        }
+        if !existingEventColumns.contains("end_time") {
+            try execute("ALTER TABLE events ADD COLUMN end_time TEXT NOT NULL DEFAULT ''")
+        }
+        if !existingEventColumns.contains("venue_address") {
+            try execute("ALTER TABLE events ADD COLUMN venue_address TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    private func dbError(_ message: String) -> NSError {
+        NSError(domain: "SevenSkiesDatabase", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func execute(_ sql: String) throws {
+        var error: UnsafeMutablePointer<Int8>?
+        guard sqlite3_exec(db, sql, nil, nil, &error) == SQLITE_OK else {
+            let message = error.map { String(cString: $0) } ?? "Erreur SQLite"
+            sqlite3_free(error)
+            throw dbError(message)
+        }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement = statement else { throw dbError("Préparation SQL impossible.") }
+        return statement
+    }
+
+    func addArtist(name: String, role: String, phone: String, fee: Double) throws {
+        let statement = try prepare("INSERT INTO artists(name, role, phone, cachet) VALUES(?,?,?,?)")
+        defer { sqlite3_finalize(statement) }
+        bind(name, to: 1, in: statement)
+        bind(role, to: 2, in: statement)
+        bind(phone, to: 3, in: statement)
+        sqlite3_bind_double(statement, 4, fee)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout de l'artiste impossible.") }
+    }
+
+    func addClient(name: String, phone: String, email: String, notes: String) throws {
+        let statement = try prepare("INSERT INTO clients(name, phone, email, notes) VALUES(?,?,?,?)")
+        defer { sqlite3_finalize(statement) }
+        bind(name, to: 1, in: statement)
+        bind(phone, to: 2, in: statement)
+        bind(email, to: 3, in: statement)
+        bind(notes, to: 4, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout du client impossible.") }
+    }
+
+    func addOrFindClient(name: String) throws -> Int {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty else { throw dbError("Le nom du client est obligatoire.") }
+
+        let lookup = try prepare("SELECT id FROM clients WHERE lower(trim(name)) = lower(trim(?)) LIMIT 1")
+        defer { sqlite3_finalize(lookup) }
+        bind(cleanedName, to: 1, in: lookup)
+        if sqlite3_step(lookup) == SQLITE_ROW {
+            return Int(sqlite3_column_int(lookup, 0))
+        }
+
+        let insert = try prepare("INSERT INTO clients(name, phone, email, notes) VALUES(?, '', '', '')")
+        defer { sqlite3_finalize(insert) }
+        bind(cleanedName, to: 1, in: insert)
+        guard sqlite3_step(insert) == SQLITE_DONE else {
+            throw dbError("Ajout du nouveau client impossible.")
+        }
+        return Int(sqlite3_last_insert_rowid(db))
+    }
+
+    func artists() throws -> [Artist] {
+        let statement = try prepare("SELECT id, name, role, phone, cachet FROM artists ORDER BY name")
+        defer { sqlite3_finalize(statement) }
+        var result: [Artist] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(Artist(
+                id: Int(sqlite3_column_int(statement, 0)),
+                name: string(statement, 1), role: string(statement, 2),
+                phone: string(statement, 3), fee: sqlite3_column_double(statement, 4)
+            ))
+        }
+        return result
+    }
+
+    func clients() throws -> [Client] {
+        let statement = try prepare("SELECT id, name, phone, email, notes FROM clients ORDER BY name COLLATE NOCASE")
+        defer { sqlite3_finalize(statement) }
+        var result: [Client] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(Client(
+                id: Int(sqlite3_column_int(statement, 0)),
+                name: string(statement, 1), phone: string(statement, 2),
+                email: string(statement, 3), notes: string(statement, 4)
+            ))
+        }
+        return result
+    }
+
+    func addEvent(title: String, eventDate: String, venue: String,
+                  startTime: String, endTime: String, venueAddress: String,
+                  clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
+        let statement = try prepare("""
+            INSERT INTO events(title, event_date, venue, start_time, end_time, venue_address,
+                               client_id, total_amount, deposit, status)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(title, to: 1, in: statement)
+        bind(eventDate, to: 2, in: statement)
+        bind(venue, to: 3, in: statement)
+        bind(startTime, to: 4, in: statement)
+        bind(endTime, to: 5, in: statement)
+        bind(venueAddress, to: 6, in: statement)
+        if let clientID = clientID { sqlite3_bind_int(statement, 7, Int32(clientID)) }
+        else { sqlite3_bind_null(statement, 7) }
+        sqlite3_bind_double(statement, 8, totalAmount)
+        sqlite3_bind_double(statement, 9, deposit)
+        bind(status, to: 10, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Création de la prestation impossible.") }
+    }
+
+    func updateEvent(id: Int, title: String, eventDate: String, venue: String,
+                     startTime: String, endTime: String, venueAddress: String,
+                     clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
+        for assignedArtist in try eventArtistFees(eventID: id) {
+            try validateArtistSchedule(eventID: id, artistID: assignedArtist.artistID,
+                                       artistName: assignedArtist.artistName,
+                                       dateOverride: eventDate, startOverride: startTime, endOverride: endTime)
+        }
+        let statement = try prepare("""
+            UPDATE events SET title = ?, event_date = ?, venue = ?, start_time = ?,
+                end_time = ?, venue_address = ?, client_id = ?, total_amount = ?, deposit = ?, status = ?
+            WHERE id = ?
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(title, to: 1, in: statement)
+        bind(eventDate, to: 2, in: statement)
+        bind(venue, to: 3, in: statement)
+        bind(startTime, to: 4, in: statement)
+        bind(endTime, to: 5, in: statement)
+        bind(venueAddress, to: 6, in: statement)
+        if let clientID = clientID { sqlite3_bind_int(statement, 7, Int32(clientID)) }
+        else { sqlite3_bind_null(statement, 7) }
+        sqlite3_bind_double(statement, 8, totalAmount)
+        sqlite3_bind_double(statement, 9, deposit)
+        bind(status, to: 10, in: statement)
+        sqlite3_bind_int(statement, 11, Int32(id))
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw dbError("Modification de la prestation impossible.")
+        }
+    }
+
+    func eventRefunds(eventID: Int) throws -> [EventRefund] {
+        let statement = try prepare("""
+            SELECT id, event_id, amount, note, refund_date, created_at
+            FROM event_refunds
+            WHERE event_id = ?
+            ORDER BY refund_date DESC, id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var result: [EventRefund] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(EventRefund(
+                id: Int(sqlite3_column_int(statement, 0)),
+                eventID: Int(sqlite3_column_int(statement, 1)),
+                amount: sqlite3_column_double(statement, 2),
+                note: string(statement, 3),
+                refundDate: string(statement, 4),
+                createdAt: string(statement, 5)
+            ))
+        }
+        return result
+    }
+
+    func totalRefunds() throws -> Double {
+        let statement = try prepare("SELECT COALESCE(SUM(amount), 0) FROM event_refunds")
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw dbError("Calcul du total des remboursements impossible.")
+        }
+        return sqlite3_column_double(statement, 0)
+    }
+
+    func eventRefundTotal(eventID: Int) throws -> Double {
+        let statement = try prepare("SELECT COALESCE(SUM(amount), 0) FROM event_refunds WHERE event_id = ?")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw dbError("Calcul des remboursements de la prestation impossible.")
+        }
+        return sqlite3_column_double(statement, 0)
+    }
+
+    func addEventRefund(eventID: Int, amount: Double, note: String) throws {
+        let cleanedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard amount.isFinite, amount > 0 else {
+            throw dbError("Le montant du remboursement doit être supérieur à zéro.")
+        }
+
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let lookup = try prepare("SELECT deposit, status FROM events WHERE id = ?")
+            sqlite3_bind_int(lookup, 1, Int32(eventID))
+            guard sqlite3_step(lookup) == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                throw dbError("Prestation introuvable.")
+            }
+            let available = sqlite3_column_double(lookup, 0)
+            let status = string(lookup, 1)
+            sqlite3_finalize(lookup)
+
+            guard status == "cancelled" else {
+                throw dbError("Un remboursement ne peut être enregistré que pour une prestation annulée.")
+            }
+            guard amount <= available + 0.0001 else {
+                throw dbError(String(format: "Le remboursement dépasse l'acompte disponible de %.2f DT.", available))
+            }
+
+            let update = try prepare("UPDATE events SET deposit = MAX(0, deposit - ?) WHERE id = ?")
+            sqlite3_bind_double(update, 1, amount)
+            sqlite3_bind_int(update, 2, Int32(eventID))
+            let updateResult = sqlite3_step(update)
+            sqlite3_finalize(update)
+            guard updateResult == SQLITE_DONE else {
+                throw dbError("Mise à jour de l'acompte impossible.")
+            }
+
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            let refundDate = formatter.string(from: Date())
+
+            let insert = try prepare("""
+                INSERT INTO event_refunds(event_id, amount, note, refund_date)
+                VALUES(?,?,?,?)
+                """)
+            sqlite3_bind_int(insert, 1, Int32(eventID))
+            sqlite3_bind_double(insert, 2, amount)
+            bind(cleanedNote, to: 3, in: insert)
+            bind(refundDate, to: 4, in: insert)
+            let insertResult = sqlite3_step(insert)
+            sqlite3_finalize(insert)
+            guard insertResult == SQLITE_DONE else {
+                throw dbError("Enregistrement du remboursement impossible.")
+            }
+
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func updateEventStatus(id: Int, status: String) throws {
+        let statement = try prepare("UPDATE events SET status = ? WHERE id = ?")
+        defer { sqlite3_finalize(statement) }
+        bind(status, to: 1, in: statement)
+        sqlite3_bind_int(statement, 2, Int32(id))
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw dbError("Modification du statut impossible.")
+        }
+    }
+
+    func events() throws -> [MusicEvent] {
+        let statement = try prepare("""
+            SELECT e.id, e.title, e.event_date, e.venue, e.start_time, e.end_time,
+                   e.venue_address, e.client_id, COALESCE(c.name, ''), e.total_amount, e.deposit, e.status
+            FROM events e LEFT JOIN clients c ON c.id = e.client_id
+            ORDER BY e.event_date DESC, e.id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        var result: [MusicEvent] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(MusicEvent(
+                id: Int(sqlite3_column_int(statement, 0)),
+                title: string(statement, 1),
+                eventDate: string(statement, 2),
+                venue: string(statement, 3),
+                startTime: string(statement, 4),
+                endTime: string(statement, 5),
+                venueAddress: string(statement, 6),
+                artistNames: (try? eventArtistNames(eventID: Int(sqlite3_column_int(statement, 0)))) ?? [],
+                clientID: sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : Int(sqlite3_column_int(statement, 7)),
+                clientName: string(statement, 8),
+                totalAmount: sqlite3_column_double(statement, 9),
+                deposit: sqlite3_column_double(statement, 10),
+                status: string(statement, 11)
+            ))
+        }
+        return result
+    }
+
+    func clientEvents(clientID: Int) throws -> [MusicEvent] {
+        let statement = try prepare("""
+            SELECT e.id, e.title, e.event_date, e.venue, e.start_time, e.end_time,
+                   e.venue_address, e.client_id, COALESCE(c.name, ''), e.total_amount, e.deposit, e.status
+            FROM events e LEFT JOIN clients c ON c.id = e.client_id
+            WHERE e.client_id = ?
+            ORDER BY e.event_date DESC, e.id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(clientID))
+        var result: [MusicEvent] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let eventID = Int(sqlite3_column_int(statement, 0))
+            result.append(MusicEvent(
+                id: eventID,
+                title: string(statement, 1),
+                eventDate: string(statement, 2),
+                venue: string(statement, 3),
+                startTime: string(statement, 4),
+                endTime: string(statement, 5),
+                venueAddress: string(statement, 6),
+                artistNames: (try? eventArtistNames(eventID: eventID)) ?? [],
+                clientID: sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : Int(sqlite3_column_int(statement, 7)),
+                clientName: string(statement, 8),
+                totalAmount: sqlite3_column_double(statement, 9),
+                deposit: sqlite3_column_double(statement, 10),
+                status: string(statement, 11)
+            ))
+        }
+        return result
+    }
+
+    func eventArtistNames(eventID: Int) throws -> [String] {
+        let statement = try prepare("SELECT artist_name FROM artist_fees WHERE event_id = ? ORDER BY artist_name")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var names: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            names.append(string(statement, 0))
+        }
+        return names
+    }
+
+    func clientChoices() throws -> [(id: Int, name: String)] {
+        let statement = try prepare("SELECT id, name FROM clients ORDER BY name COLLATE NOCASE")
+        defer { sqlite3_finalize(statement) }
+        var result: [(id: Int, name: String)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append((Int(sqlite3_column_int(statement, 0)), string(statement, 1)))
+        }
+        return result
+    }
+
+    func addExpense(eventID: Int, category: String, description: String,
+                    supplier: String, amount: Double, paymentStatus: String) throws {
+        let statement = try prepare("""
+            INSERT INTO event_expenses(event_id, category, description, supplier, amount, payment_status)
+            VALUES(?,?,?,?,?,?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        bind(category, to: 2, in: statement)
+        bind(description, to: 3, in: statement)
+        bind(supplier, to: 4, in: statement)
+        sqlite3_bind_double(statement, 5, amount)
+        bind(paymentStatus, to: 6, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout de la charge impossible.") }
+    }
+
+    func expenses(eventID: Int) throws -> [EventExpense] {
+        let statement = try prepare("""
+            SELECT id, category, description, supplier, amount, payment_status
+            FROM event_expenses WHERE event_id = ? ORDER BY id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var result: [EventExpense] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(EventExpense(
+                id: Int(sqlite3_column_int(statement, 0)),
+                category: string(statement, 1), description: string(statement, 2),
+                supplier: string(statement, 3), amount: sqlite3_column_double(statement, 4),
+                paymentStatus: string(statement, 5)
+            ))
+        }
+        return result
+    }
+
+    func addStaffExpense(eventID: Int, name: String, role: String,
+                         staffType: String, fee: Double) throws {
+        let statement = try prepare("""
+            INSERT INTO event_staff(event_id, staff_name, role, staff_type, agreed_fee)
+            VALUES(?,?,?,?,?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        bind(name, to: 2, in: statement)
+        bind(role, to: 3, in: statement)
+        bind(staffType, to: 4, in: statement)
+        sqlite3_bind_double(statement, 5, fee)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout du staff impossible.") }
+    }
+
+    func remunerationRecords() throws -> [RemunerationRecord] {
+        let statement = try prepare("""
+            SELECT id, source, source_id, event_title, event_date, person_name, role,
+                   agreed_fee, paid_amount
+            FROM (
+                SELECT af.id AS id, 'artist' AS source, af.id AS source_id,
+                       e.title AS event_title, e.event_date AS event_date,
+                       af.artist_name AS person_name, 'Artiste / musicien' AS role,
+                       af.agreed_fee AS agreed_fee, af.paid_amount AS paid_amount
+                FROM artist_fees af JOIN events e ON e.id = af.event_id
+                UNION ALL
+                SELECT es.id AS id, 'staff' AS source, es.id AS source_id,
+                       e.title AS event_title, e.event_date AS event_date,
+                       es.staff_name AS person_name,
+                       CASE WHEN trim(es.role) != '' THEN es.role ELSE es.staff_type END AS role,
+                       es.agreed_fee AS agreed_fee, es.paid_amount AS paid_amount
+                FROM event_staff es JOIN events e ON e.id = es.event_id
+            )
+            ORDER BY event_date DESC, person_name COLLATE NOCASE
+        """)
+        defer { sqlite3_finalize(statement) }
+        var result: [RemunerationRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let source = string(statement, 1)
+            let sourceID = Int(sqlite3_column_int(statement, 2))
+            result.append(RemunerationRecord(
+                id: "\(source)-\(sourceID)",
+                source: source,
+                sourceID: sourceID,
+                eventTitle: string(statement, 3),
+                eventDate: string(statement, 4),
+                personName: string(statement, 5),
+                role: string(statement, 6),
+                agreedFee: sqlite3_column_double(statement, 7),
+                paidAmount: sqlite3_column_double(statement, 8)
+            ))
+        }
+        return result
+    }
+
+    func recordRemunerationBatchPayments(_ items: [RemunerationBatchPayment]) throws {
+        guard !items.isEmpty else { throw dbError("Aucun versement à enregistrer.") }
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            for item in items {
+                guard item.amount.isFinite, item.amount > 0 else {
+                    throw dbError("Chaque montant doit être supérieur à zéro.")
+                }
+                let table = item.source == "artist" ? "artist_fees" : "event_staff"
+                let idColumn = "id"
+                let lookup = try prepare("SELECT paid_amount, agreed_fee FROM \(table) WHERE \(idColumn) = ?")
+                sqlite3_bind_int(lookup, 1, Int32(item.sourceID))
+                guard sqlite3_step(lookup) == SQLITE_ROW else {
+                    sqlite3_finalize(lookup)
+                    throw dbError("Une rémunération sélectionnée est introuvable.")
+                }
+                let oldPaid = sqlite3_column_double(lookup, 0)
+                let agreed = sqlite3_column_double(lookup, 1)
+                sqlite3_finalize(lookup)
+                let newPaid = oldPaid + item.amount
+                guard newPaid <= agreed + 0.0001 else {
+                    throw dbError("Un versement dépasse le solde disponible pour une personne sélectionnée.")
+                }
+                let paymentTable = item.source == "artist" ? "artist_payments" : "staff_payments"
+                let foreignKey = item.source == "artist" ? "artist_fee_id" : "event_staff_id"
+                let payment = try prepare("INSERT INTO \(paymentTable)(\(foreignKey), amount, note) VALUES(?,?,?)")
+                sqlite3_bind_int(payment, 1, Int32(item.sourceID))
+                sqlite3_bind_double(payment, 2, item.amount)
+                bind(item.note, to: 3, in: payment)
+                let paymentResult = sqlite3_step(payment)
+                sqlite3_finalize(payment)
+                guard paymentResult == SQLITE_DONE else { throw dbError("Impossible d'enregistrer un des versements groupés.") }
+
+                let update = try prepare("UPDATE \(table) SET paid_amount = ?, payment_status = ? WHERE id = ?")
+                sqlite3_bind_double(update, 1, newPaid)
+                bind(newPaid >= agreed - 0.0001 ? "paid" : "partial", to: 2, in: update)
+                sqlite3_bind_int(update, 3, Int32(item.sourceID))
+                let updateResult = sqlite3_step(update)
+                sqlite3_finalize(update)
+                guard updateResult == SQLITE_DONE else { throw dbError("Impossible de mettre à jour une rémunération.") }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func remunerationPaymentHistory(source: String, sourceID: Int) throws -> [RemunerationHistoryEntry] {
+        let sql: String
+        if source == "artist" {
+            sql = "SELECT id, amount, note, paid_at FROM artist_payments WHERE artist_fee_id = ? ORDER BY paid_at DESC, id DESC"
+        } else {
+            sql = "SELECT id, amount, note, paid_at FROM staff_payments WHERE event_staff_id = ? ORDER BY paid_at DESC, id DESC"
+        }
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(sourceID))
+        var entries: [RemunerationHistoryEntry] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            entries.append(RemunerationHistoryEntry(
+                id: Int(sqlite3_column_int(statement, 0)),
+                amount: sqlite3_column_double(statement, 1),
+                note: string(statement, 2),
+                paidAt: string(statement, 3)
+            ))
+        }
+        return entries
+    }
+
+    func updateStaffPayment(eventStaffID: Int, paymentAmount: Double, note: String) throws {
+        guard paymentAmount.isFinite, paymentAmount > 0 else {
+            throw dbError("Le montant du versement doit être supérieur à zéro.")
+        }
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let lookup = try prepare("SELECT paid_amount, agreed_fee FROM event_staff WHERE id = ?")
+            sqlite3_bind_int(lookup, 1, Int32(eventStaffID))
+            guard sqlite3_step(lookup) == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                throw dbError("Affectation du membre du staff introuvable.")
+            }
+            let oldPaid = sqlite3_column_double(lookup, 0)
+            let agreed = sqlite3_column_double(lookup, 1)
+            sqlite3_finalize(lookup)
+            let newPaid = oldPaid + paymentAmount
+            guard newPaid <= agreed + 0.0001 else {
+                throw dbError(String(format: "Le versement dépasse le reste à payer (%.2f DT).", max(0, agreed - oldPaid)))
+            }
+            let payment = try prepare("INSERT INTO staff_payments(event_staff_id, amount, note) VALUES(?,?,?)")
+            sqlite3_bind_int(payment, 1, Int32(eventStaffID))
+            sqlite3_bind_double(payment, 2, paymentAmount)
+            bind(note, to: 3, in: payment)
+            let paymentResult = sqlite3_step(payment)
+            sqlite3_finalize(payment)
+            guard paymentResult == SQLITE_DONE else { throw dbError("Enregistrement du versement impossible.") }
+
+            let update = try prepare("UPDATE event_staff SET paid_amount = ?, payment_status = ? WHERE id = ?")
+            sqlite3_bind_double(update, 1, newPaid)
+            bind(newPaid >= agreed - 0.0001 ? "paid" : "partial", to: 2, in: update)
+            sqlite3_bind_int(update, 3, Int32(eventStaffID))
+            let updateResult = sqlite3_step(update)
+            sqlite3_finalize(update)
+            guard updateResult == SQLITE_DONE else { throw dbError("Mise à jour du paiement impossible.") }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func addRentalExpense(eventID: Int, supplier: String, equipment: String,
+                          rental: Double, delivery: Double, installation: Double) throws {
+        let statement = try prepare("""
+            INSERT INTO equipment_rentals(event_id, supplier_name, equipment_description,
+                rental_amount, delivery_amount, installation_amount)
+            VALUES(?,?,?,?,?,?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        bind(supplier, to: 2, in: statement)
+        bind(equipment, to: 3, in: statement)
+        sqlite3_bind_double(statement, 4, rental)
+        sqlite3_bind_double(statement, 5, delivery)
+        sqlite3_bind_double(statement, 6, installation)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout de la location impossible.") }
+    }
+
+    private func validateArtistSchedule(eventID: Int, artistID: Int, artistName: String,
+                                        dateOverride: String? = nil, startOverride: String? = nil,
+                                        endOverride: String? = nil) throws {
+        let current = try prepare("SELECT event_date, start_time, end_time, title FROM events WHERE id = ?")
+        sqlite3_bind_int(current, 1, Int32(eventID))
+        guard sqlite3_step(current) == SQLITE_ROW else { sqlite3_finalize(current); return }
+        let date = dateOverride ?? string(current, 0)
+        let start = startOverride ?? string(current, 1)
+        let end = endOverride ?? string(current, 2)
+        sqlite3_finalize(current)
+        guard let newInterval = Self.eventInterval(date: date, start: start, end: end) else { return }
+
+        let other = try prepare("""
+            SELECT e.id, e.event_date, e.start_time, e.end_time, e.title
+            FROM artist_fees af JOIN events e ON e.id = af.event_id
+            WHERE af.artist_id = ? AND e.id != ? AND e.status != 'cancelled'
+            """)
+        defer { sqlite3_finalize(other) }
+        sqlite3_bind_int(other, 1, Int32(artistID))
+        sqlite3_bind_int(other, 2, Int32(eventID))
+        while sqlite3_step(other) == SQLITE_ROW {
+            guard let interval = Self.eventInterval(date: string(other, 1), start: string(other, 2), end: string(other, 3)) else { continue }
+            if newInterval.start < interval.end && interval.start < newInterval.end {
+                let otherTitle = string(other, 4)
+                throw NSError(domain: "SevenSkiesSchedule", code: 409,
+                    userInfo: [NSLocalizedDescriptionKey: "Conflit d'horaire : \(artistName) est déjà affecté(e) à « \(otherTitle) » sur ce créneau. Modifiez les horaires ou la formation."])
+            }
+        }
+    }
+
+    private static func eventInterval(date: String, start: String, end: String) -> (start: Date, end: Date)? {
+        guard let normalizedStart = normalizedClockTime(start),
+              let normalizedEnd = normalizedClockTime(end),
+              !normalizedStart.isEmpty, !normalizedEnd.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        guard let startDate = formatter.date(from: "\(date) \(normalizedStart)"),
+              var endDate = formatter.date(from: "\(date) \(normalizedEnd)") else { return nil }
+        if endDate <= startDate { endDate = Calendar.current.date(byAdding: .day, value: 1, to: endDate) ?? endDate }
+        return (startDate, endDate)
+    }
+
+    func addArtistFee(eventID: Int, artistID: Int, artistName: String,
+                      defaultFee: Double, agreedFee: Double, paidAmount: Double) throws {
+        try validateArtistSchedule(eventID: eventID, artistID: artistID, artistName: artistName)
+        let statement = try prepare("""
+            INSERT INTO artist_fees(event_id, artist_id, artist_name, default_fee,
+                                    agreed_fee, payment_status, paid_amount)
+            VALUES(?,?,?,?,?,?,?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        sqlite3_bind_int(statement, 2, Int32(artistID))
+        bind(artistName, to: 3, in: statement)
+        sqlite3_bind_double(statement, 4, defaultFee)
+        sqlite3_bind_double(statement, 5, agreedFee)
+        bind(paidAmount >= agreedFee ? "paid" : (paidAmount > 0 ? "partial" : "pending"), to: 6, in: statement)
+        sqlite3_bind_double(statement, 7, paidAmount)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw dbError("Affectation de l'artiste impossible.")
+        }
+        let feeID = Int(sqlite3_last_insert_rowid(db))
+        if paidAmount > 0 {
+            let payment = try prepare("INSERT INTO artist_payments(artist_fee_id, amount, note) VALUES(?,?,?)")
+            sqlite3_bind_int(payment, 1, Int32(feeID))
+            sqlite3_bind_double(payment, 2, paidAmount)
+            bind("Paiement initial à l'affectation", to: 3, in: payment)
+            let paymentResult = sqlite3_step(payment)
+            sqlite3_finalize(payment)
+            guard paymentResult == SQLITE_DONE else {
+                throw dbError("Historique du paiement initial impossible à enregistrer.")
+            }
+        }
+    }
+
+    func eventArtistFees(eventID: Int) throws -> [EventArtistFee] {
+        let statement = try prepare("""
+            SELECT id, artist_id, artist_name, default_fee, agreed_fee, paid_amount
+            FROM artist_fees WHERE event_id = ? ORDER BY artist_name
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var result: [EventArtistFee] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(EventArtistFee(
+                id: Int(sqlite3_column_int(statement, 0)),
+                artistID: Int(sqlite3_column_int(statement, 1)),
+                artistName: string(statement, 2),
+                defaultFee: sqlite3_column_double(statement, 3),
+                agreedFee: sqlite3_column_double(statement, 4),
+                paidAmount: sqlite3_column_double(statement, 5)
+            ))
+        }
+        return result
+    }
+
+    func updateArtistFeePayment(id: Int, paymentAmount: Double) throws {
+        guard paymentAmount > 0 else { throw dbError("Le montant du versement doit être supérieur à zéro.") }
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let lookup = try prepare("SELECT paid_amount, agreed_fee FROM artist_fees WHERE id = ?")
+            sqlite3_bind_int(lookup, 1, Int32(id))
+            let lookupResult = sqlite3_step(lookup)
+            guard lookupResult == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                throw dbError("Cachet introuvable.")
+            }
+            let oldPaid = sqlite3_column_double(lookup, 0)
+            let currentAgreed = sqlite3_column_double(lookup, 1)
+            sqlite3_finalize(lookup)
+
+            let newPaid = oldPaid + paymentAmount
+            guard newPaid <= currentAgreed + 0.0001 else {
+                throw dbError("Ce versement dépasse le reste à payer (\(String(format: "%.2f", max(0, currentAgreed - oldPaid))) DT).")
+            }
+
+            let payment = try prepare("INSERT INTO artist_payments(artist_fee_id, amount, note) VALUES(?,?,?)")
+            sqlite3_bind_int(payment, 1, Int32(id))
+            sqlite3_bind_double(payment, 2, paymentAmount)
+            bind("Versement enregistré", to: 3, in: payment)
+            let paymentResult = sqlite3_step(payment)
+            sqlite3_finalize(payment)
+            guard paymentResult == SQLITE_DONE else { throw dbError("Enregistrement du versement impossible.") }
+
+            let update = try prepare("UPDATE artist_fees SET paid_amount = ?, payment_status = ? WHERE id = ?")
+            sqlite3_bind_double(update, 1, newPaid)
+            bind(newPaid >= currentAgreed - 0.0001 ? "paid" : "partial", to: 2, in: update)
+            sqlite3_bind_int(update, 3, Int32(id))
+            let updateResult = sqlite3_step(update)
+            sqlite3_finalize(update)
+            guard updateResult == SQLITE_DONE else { throw dbError("Mise à jour du paiement impossible.") }
+
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func updateArtistAgreedFee(id: Int, newFee: Double, note: String) throws {
+        let lookup = try prepare("SELECT agreed_fee, paid_amount FROM artist_fees WHERE id = ?")
+        defer { sqlite3_finalize(lookup) }
+        sqlite3_bind_int(lookup, 1, Int32(id))
+        guard sqlite3_step(lookup) == SQLITE_ROW else { throw dbError("Cachet introuvable.") }
+        let oldFee = sqlite3_column_double(lookup, 0)
+        let paid = sqlite3_column_double(lookup, 1)
+        guard newFee >= paid, newFee >= 0 else {
+            throw dbError("Le nouveau cachet ne peut pas être inférieur aux sommes déjà payées.")
+        }
+        guard abs(newFee - oldFee) > 0.0001 else { return }
+        let history = try prepare("INSERT INTO artist_fee_changes(artist_fee_id, old_fee, new_fee, note) VALUES(?,?,?,?)")
+        sqlite3_bind_int(history, 1, Int32(id))
+        sqlite3_bind_double(history, 2, oldFee)
+        sqlite3_bind_double(history, 3, newFee)
+        bind(note, to: 4, in: history)
+        let historyResult = sqlite3_step(history)
+        sqlite3_finalize(history)
+        guard historyResult == SQLITE_DONE else { throw dbError("Historique du cachet impossible à enregistrer.") }
+
+        let update = try prepare("UPDATE artist_fees SET agreed_fee = ?, payment_status = ? WHERE id = ?")
+        defer { sqlite3_finalize(update) }
+        sqlite3_bind_double(update, 1, newFee)
+        bind(paid >= newFee ? "paid" : (paid > 0 ? "partial" : "pending"), to: 2, in: update)
+        sqlite3_bind_int(update, 3, Int32(id))
+        guard sqlite3_step(update) == SQLITE_DONE else { throw dbError("Modification du cachet impossible.") }
+    }
+
+    func artistFeeHistory(id: Int) throws -> [ArtistFeeHistoryEntry] {
+        let statement = try prepare("""
+            SELECT id, entry_type, amount, note, created_at FROM (
+                SELECT id, 'Paiement' AS entry_type, amount, note, paid_at AS created_at
+                FROM artist_payments WHERE artist_fee_id = ?
+                UNION ALL
+                SELECT id, 'Modification du cachet' AS entry_type, new_fee - old_fee AS amount,
+                       note, created_at
+                FROM artist_fee_changes WHERE artist_fee_id = ?
+            ) ORDER BY created_at DESC, id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(id))
+        sqlite3_bind_int(statement, 2, Int32(id))
+        var rows: [ArtistFeeHistoryEntry] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(ArtistFeeHistoryEntry(
+                id: Int(sqlite3_column_int(statement, 0)),
+                entryType: string(statement, 1),
+                amount: sqlite3_column_double(statement, 2),
+                note: string(statement, 3),
+                createdAt: string(statement, 4)
+            ))
+        }
+        return rows
+    }
+
+    func artistChoices() throws -> [Artist] { try artists() }
+
+    func eventCostTotals(eventID: Int) -> (expenses: Double, staff: Double, rentals: Double, artists: Double) {
+        func scalar(_ sql: String) -> Double {
+            guard let statement = try? prepare(sql) else { return 0 }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int(statement, 1, Int32(eventID))
+            if sqlite3_step(statement) == SQLITE_ROW { return sqlite3_column_double(statement, 0) }
+            return 0
+        }
+        let expenses = scalar("SELECT COALESCE(SUM(amount),0) FROM event_expenses WHERE event_id = ?")
+        let staff = scalar("SELECT COALESCE(SUM(agreed_fee),0) FROM event_staff WHERE event_id = ?")
+        let rentals = scalar("SELECT COALESCE(SUM(rental_amount + delivery_amount + installation_amount),0) FROM equipment_rentals WHERE event_id = ?")
+        let artists = scalar("SELECT COALESCE(SUM(agreed_fee),0) FROM artist_fees WHERE event_id = ?")
+        return (expenses, staff, rentals, artists)
+    }
+
+    func counts() -> (artists: Int, clients: Int) {
+        let a = (try? artists().count) ?? 0
+        let c = (try? clients().count) ?? 0
+        return (a, c)
+    }
+
+    private func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(statement, index, (value as NSString).utf8String, -1, transient)
+    }
+
+    private func string(_ statement: OpaquePointer, _ column: Int32) -> String {
+        guard let value = sqlite3_column_text(statement, column) else { return "" }
+        return String(cString: value)
+    }
+
+    deinit { if db != nil { sqlite3_close(db) } }
+}
+
+struct MainView: View {
+    @State private var selection: AppSection = .dashboard
+    @State private var refreshToken = UUID()
+    private let teal = SSTheme.accent
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            VStack(alignment: .leading, spacing: 22) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(selection.rawValue).font(.system(size: 28, weight: .bold))
+                        Text("Gestion de votre troupe musicale").foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Text(Date(), style: .date).font(.callout).foregroundColor(.secondary)
+                }
+                Group {
+                    switch selection {
+                    case .dashboard: DashboardView(refreshToken: refreshToken)
+                    case .artists: ArtistsView(onChange: { refreshToken = UUID() })
+                    case .clients: ClientsView(onChange: { refreshToken = UUID() })
+                    case .bookings: EventsView()
+                    case .agenda: AgendaView()
+                    case .finances: FinanceView()
+                    case .remunerations: RemunerationView()
+                    default: PlaceholderView(title: selection.rawValue)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(30)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SSTheme.background)
+        }
+        .textFieldStyle(SSInputFieldStyle())
+        .groupBoxStyle(SSGroupBoxStyle())
+        .tint(SSTheme.accent)
+        .foregroundColor(SSTheme.textPrimary)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 8) {
+                let logoPath = Bundle.main.resourcePath.map { $0 + "/SevenSkiesLogo.jpeg" } ?? ""
+                if let image = NSImage(contentsOfFile: logoPath) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 150, height: 105, alignment: .center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                }
+                Text("SEVEN SKIES")
+                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .foregroundColor(Color.white)
+                    .shadow(color: Color.white.opacity(0.20), radius: 5, x: 0, y: 0)
+
+                HStack(spacing: 10) {
+                    Rectangle()
+                        .fill(teal)
+                        .frame(width: 34, height: 2)
+
+                    Text("MANAGER")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundColor(teal)
+
+                    Rectangle()
+                        .fill(teal)
+                        .frame(width: 34, height: 2)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 18)
+            Divider().overlay(Color.white.opacity(0.15))
+            ForEach(AppSection.allCases) { item in
+                Button { selection = item } label: {
+                    Label(item.rawValue, systemImage: item.symbol)
+                        .font(.system(size: 13, weight: selection == item ? .semibold : .regular))
+                        .foregroundColor(selection == item ? .white : Color.white.opacity(0.78))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .background(selection == item ? teal : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.plain)
+            }
+            Spacer()
+            Text("Version 0.9.0 • Local").font(.system(size: 10))
+                .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
+        }
+        .padding(.horizontal, 14).frame(width: 235).frame(maxHeight: .infinity, alignment: .top)
+        .background(SSTheme.sidebar).foregroundColor(SSTheme.textPrimary)
+    }
+}
+
+struct DashboardView: View {
+    let refreshToken: UUID
+    private var counts: (artists: Int, clients: Int) { Database.shared.counts() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                MetricCard(title: "Artistes enregistrés", value: "\(counts.artists)", symbol: "person.3", tint: SSTheme.accent)
+                MetricCard(title: "Clients enregistrés", value: "\(counts.clients)", symbol: "person.2", tint: .blue)
+                MetricCard(title: "Prestations à venir", value: "0", symbol: "calendar", tint: .orange)
+            }
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Bienvenue dans Seven Skies Manager").font(.title2.bold())
+                    Text("La gestion de votre troupe commence ici. Ajoutez les membres du groupe et votre carnet de clients.")
+                        .foregroundColor(.secondary)
+                    Label("Données enregistrées localement sur ce Mac", systemImage: "checkmark.circle.fill")
+                        .foregroundColor(.green).font(.callout)
+                }
+                .padding(22).frame(maxWidth: .infinity, minHeight: 190, alignment: .leading)
+                .background(SSTheme.surface).overlay(RoundedRectangle(cornerRadius: 16).stroke(SSTheme.border, lineWidth: 1)).clipShape(RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Accès rapide").font(.headline)
+                    Label("Utiliser le menu Artistes", systemImage: "person.badge.plus")
+                    Label("Utiliser le menu Clients", systemImage: "person.crop.circle.badge.plus")
+                }
+                .padding(20).frame(width: 270, alignment: .leading)
+                .background(SSTheme.surface).overlay(RoundedRectangle(cornerRadius: 16).stroke(SSTheme.border, lineWidth: 1)).clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .id(refreshToken)
+    }
+}
+
+struct MetricCard: View {
+    let title: String
+    let value: String
+    let symbol: String
+    let tint: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: symbol).font(.title2).foregroundColor(tint)
+            Text(value).font(.system(size: 28, weight: .bold))
+            Text(title).font(.caption).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+        .ssCard(padding: 18, radius: 15)
+    }
+}
+
+struct ArtistsView: View {
+    let onChange: () -> Void
+    @State private var rows: [Artist] = []
+    @State private var showingAdd = false
+    @State private var selectedDateForNewEvent = ""
+    @State private var selectedEvent: MusicEvent?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Membres de Seven Skies").font(.title2.bold())
+                Spacer()
+                Button { showingAdd = true } label: { Label("Ajouter un artiste", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            }
+            if rows.isEmpty {
+                EmptyState(title: "Aucun artiste enregistré", subtitle: "Ajoutez les musiciens et chanteurs de la troupe.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 9) {
+                        ForEach(rows) { artist in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(artist.name).font(.headline).foregroundColor(SSTheme.textPrimary)
+                                    Text([artist.role, artist.phone].filter { !$0.isEmpty }.joined(separator: " • "))
+                                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                }
+                                Spacer()
+                                Text(String(format: "%.2f DT", artist.fee))
+                                    .font(.callout.monospacedDigit()).foregroundColor(SSTheme.textPrimary)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .ssCard(padding: 0, radius: 11)
+                        }
+                    }
+                    .padding(2)
+                }
+                .background(SSTheme.background)
+            }
+            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
+        }
+        .onAppear(perform: reload)
+        .sheet(isPresented: $showingAdd) {
+            ArtistForm { name, role, phone, fee in
+                do {
+                    try Database.shared.addArtist(name: name, role: role, phone: phone, fee: fee)
+                    reload()
+                    onChange()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private func reload() { rows = (try? Database.shared.artists()) ?? [] }
+}
+
+struct ArtistForm: View {
+    let save: (String, String, String, Double) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var name = ""
+    @State private var role = ""
+    @State private var phone = ""
+    @State private var fee = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Nouvel artiste").font(.title2.bold())
+            TextField("Nom complet *", text: $name)
+            TextField("Rôle / instrument", text: $role)
+            TextField("Téléphone", text: $phone)
+            TextField("Cachet habituel (DT)", text: $fee)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(name.trimmingCharacters(in: .whitespacesAndNewlines), role, phone, Double(fee.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    presentationMode.wrappedValue.dismiss()
+                }.buttonStyle(.borderedProminent).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24).frame(width: 420)
+        .ssModalSurface()
+    }
+}
+
+struct ClientsView: View {
+    let onChange: () -> Void
+    @State private var rows: [Client] = []
+    @State private var showingAdd = false
+    @State private var selectedClient: Client?
+    @State private var searchText = ""
+    @State private var errorMessage: String?
+
+    private var filteredRows: [Client] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return rows }
+        return rows.filter {
+            $0.name.localizedCaseInsensitiveContains(query) ||
+            $0.phone.localizedCaseInsensitiveContains(query) ||
+            $0.email.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Carnet des clients").font(.title2.bold())
+                Spacer()
+                Button { showingAdd = true } label: { Label("Ajouter un client", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField("Rechercher un client (nom, téléphone, e-mail)…", text: $searchText)
+                    .textFieldStyle(.plain)
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+            .background(SSTheme.input)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+            if filteredRows.isEmpty {
+                EmptyState(title: rows.isEmpty ? "Aucun client enregistré" : "Aucun résultat",
+                           subtitle: rows.isEmpty ? "Constituez votre carnet de contacts et retrouvez l'historique des demandes." : "Essayez un autre nom ou numéro de téléphone.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filteredRows) { client in
+                            Button { selectedClient = client } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.crop.circle.fill")
+                                        .font(.system(size: 28)).foregroundColor(SSTheme.accent)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(client.name).font(.headline).foregroundColor(SSTheme.textPrimary)
+                                        let contact = [client.phone, client.email].filter { !$0.isEmpty }.joined(separator: " • ")
+                                        Text(contact.isEmpty ? "Aucune coordonnée renseignée" : contact)
+                                            .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
+                                }
+                                .contentShape(Rectangle())
+                                .padding(13)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .ssCard(padding: 0, radius: 10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                }
+                .background(SSTheme.background)
+            }
+            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
+        }
+        .onAppear(perform: reload)
+        .sheet(isPresented: $showingAdd) {
+            ClientForm { name, phone, email, notes in
+                do {
+                    try Database.shared.addClient(name: name, phone: phone, email: email, notes: notes)
+                    reload()
+                    onChange()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedClient) { client in
+            ClientDetailView(client: client).ssCompactModalSurface()
+        }
+    }
+
+    private func reload() {
+        rows = ((try? Database.shared.clients()) ?? []).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+}
+
+struct ClientDetailView: View {
+    let client: Client
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var events: [MusicEvent] = []
+    @State private var errorMessage: String?
+
+    private var activeEvents: [MusicEvent] { events.filter { $0.status != "cancelled" } }
+    // Les acomptes restent comptabilisés comme sommes reçues, même si la prestation est annulée.
+    // Le suivi des remboursements n'existe pas encore dans le modèle de données.
+    private var totalAmount: Double { activeEvents.reduce(0) { $0 + $1.totalAmount } }
+    private var totalDeposits: Double { events.reduce(0) { $0 + $1.deposit } }
+    private var totalBalance: Double { activeEvents.reduce(0) { $0 + $1.balance } }
+
+    // Une fiche courte reste compacte ; l'historique défile au-delà de 3 à 4 cartes.
+    private var historyViewportHeight: CGFloat {
+        guard !events.isEmpty else { return 92 }
+        return min(CGFloat(events.count) * 104, 360)
+    }
+
+    private var detailWindowHeight: CGFloat {
+        min(390 + historyViewportHeight, 760)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(client.name).font(.title2.bold())
+                    Text("Fiche client").font(.subheadline).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button("Fermer") { presentationMode.wrappedValue.dismiss() }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                if !client.phone.isEmpty { Label(client.phone, systemImage: "phone") }
+                if !client.email.isEmpty { Label(client.email, systemImage: "envelope") }
+                if !client.notes.isEmpty { Label(client.notes, systemImage: "note.text") }
+                if client.phone.isEmpty && client.email.isEmpty && client.notes.isEmpty {
+                    Text("Aucune coordonnée ou note renseignée.").foregroundColor(.secondary)
+                }
+            }
+            .font(.callout)
+
+            Divider()
+            Text("SITUATION FINANCIÈRE").font(.caption.bold()).foregroundColor(.secondary)
+            HStack(spacing: 10) {
+                clientMetric("Prestations non annulées", value: totalAmount)
+                clientMetric("Acomptes enregistrés", value: totalDeposits)
+                clientMetric("Solde à encaisser", value: totalBalance)
+            }
+            Text("Les prestations annulées sont exclues du total et du solde. Les acomptes enregistrés restent comptabilisés tant qu'aucun remboursement n'est saisi.")
+                .font(.caption)
+                .foregroundColor(SSTheme.textSecondary)
+
+            Divider()
+            HStack {
+                Text("Historique des prestations").font(.headline)
+                Spacer()
+                Text("\(events.count) prestation(s)").font(.caption).foregroundColor(.secondary)
+            }
+            if events.isEmpty {
+                EmptyState(title: "Aucune prestation", subtitle: "Les prestations associées à ce client apparaîtront ici.")
+                    .frame(height: historyViewportHeight)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(events) { event in
+                            VStack(alignment: .leading, spacing: 9) {
+                                HStack {
+                                    Text(event.title).font(.headline)
+                                        .foregroundColor(SSTheme.textPrimary)
+                                    Spacer()
+                                    Text(event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(event.status == "confirmed" ? SSTheme.success : event.status == "cancelled" ? SSTheme.danger : SSTheme.warning)
+                                }
+                                Text("\(event.eventDate) • \(event.venue.isEmpty ? "Lieu non renseigné" : event.venue)")
+                                    .font(.caption)
+                                    .foregroundColor(SSTheme.textSecondary)
+                                HStack {
+                                    Text(String(format: "Total %.2f DT", event.totalAmount))
+                                    Spacer()
+                                    Text(String(format: "Acompte %.2f DT", event.deposit))
+                                    Spacer()
+                                    Text(String(format: "Solde %.2f DT", event.balance))
+                                }
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(SSTheme.textPrimary)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SSTheme.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(SSTheme.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(height: historyViewportHeight)
+                .background(SSTheme.background)
+            }
+            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
+        }
+        .padding(22)
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 430,
+               idealHeight: detailWindowHeight, maxHeight: 780)
+        .onAppear { reload() }
+    }
+
+    private func clientMetric(_ title: String, value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Text(String(format: "%.2f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(SSTheme.accentSoft)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func reload() {
+        do { events = try Database.shared.clientEvents(clientID: client.id) }
+        catch { errorMessage = error.localizedDescription }
+    }
+}
+
+struct ClientForm: View {
+    let save: (String, String, String, String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var name = ""
+    @State private var phone = ""
+    @State private var email = ""
+    @State private var notes = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Nouveau client").font(.title2.bold())
+            TextField("Nom / raison sociale *", text: $name)
+            TextField("Téléphone", text: $phone)
+            TextField("Adresse e-mail", text: $email)
+            TextField("Notes", text: $notes)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(name.trimmingCharacters(in: .whitespacesAndNewlines), phone, email, notes)
+                    presentationMode.wrappedValue.dismiss()
+                }.buttonStyle(.borderedProminent).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24).frame(width: 420)
+        .ssModalSurface()
+    }
+}
+
+
+struct AgendaView: View {
+    @State private var rows: [MusicEvent] = []
+    @State private var month = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
+    @State private var showingAdd = false
+    @State private var selectedDateForNewEvent = ISO8601DateFormatter().string(from: Date()).components(separatedBy: "T").first ?? ""
+    @State private var selectedEvent: MusicEvent?
+    @State private var highlightedEventID: Int?
+    @State private var errorMessage: String?
+
+    private let calendarColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+    private let eventColumns = [GridItem(.adaptive(minimum: 125, maximum: 180), spacing: 12)]
+    private let weekdays = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+
+    private var monthTitle: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "MMMM yyyy"
+        return formatter.string(from: month).capitalized
+    }
+
+    private var monthDays: [Date?] {
+        let calendar = Calendar.current
+        guard let interval = calendar.dateInterval(of: .month, for: month),
+              let dayRange = calendar.range(of: .day, in: .month, for: month) else {
+            return Array(repeating: nil, count: 42)
+        }
+
+        let weekday = calendar.component(.weekday, from: interval.start)
+        let mondayOffset = (weekday + 5) % 7
+        var result = Array<Date?>(repeating: nil, count: mondayOffset)
+
+        for day in dayRange {
+            if let date = calendar.date(byAdding: .day, value: day - 1, to: interval.start) {
+                result.append(date)
+            }
+        }
+
+        while result.count < 42 {
+            result.append(nil)
+        }
+
+        return Array(result.prefix(42))
+    }
+
+    private var monthEvents: [MusicEvent] {
+        rows.filter { event in
+            guard let date = parseDate(event.eventDate) else { return false }
+            return Calendar.current.isDate(date, equalTo: month, toGranularity: .month)
+        }
+        .sorted { $0.eventDate < $1.eventDate }
+    }
+
+    private var statusLabel: String {
+        " "
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // En-tête
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Agenda des prestations")
+                        .font(.title2.bold())
+                    Text("Dates, horaires, lieux et artistes affectés")
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    selectedDateForNewEvent = dateKey(Date())
+                    showingAdd = true
+                } label: {
+                    Label("Nouvelle prestation", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(SSTheme.accent)
+            }
+
+            // Navigation du calendrier
+            HStack {
+                Button {
+                    changeMonth(-1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+
+                Spacer()
+
+                Text(monthTitle)
+                    .font(.headline)
+
+                Spacer()
+
+                Button {
+                    changeMonth(1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+
+                Button("Aujourd'hui") {
+                    month = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
+                }
+                .buttonStyle(.bordered)
+            }
+
+            // Calendrier : hauteur constante, six semaines
+            LazyVGrid(columns: calendarColumns, spacing: 5) {
+                ForEach(weekdays, id: \.self) { day in
+                    Text(day)
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+
+                ForEach(Array(monthDays.enumerated()), id: \.offset) { item in
+                    if let day = item.element {
+                        let dayEvents = events(on: day)
+
+                        Button {
+                            selectedDateForNewEvent = dateKey(day)
+                            showingAdd = true
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 2) {
+                                    Text("\(Calendar.current.component(.day, from: day))")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.primary)
+
+                                    Spacer(minLength: 0)
+
+                                    if !dayEvents.isEmpty {
+                                        Circle()
+                                            .fill(SSTheme.accent)
+                                            .frame(width: 6, height: 6)
+                                    } else {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 9))
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+
+                                if !dayEvents.isEmpty {
+                                    Text("\(dayEvents.count) prestation(s)")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundColor(SSTheme.accent)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(6)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(dayEvents.isEmpty ? SSTheme.surface : SSTheme.accentSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Color.clear
+                            .frame(height: 48)
+                    }
+                }
+            }
+
+            Divider()
+
+            // En-tête de la zone défilante
+            HStack {
+                Text("Prestations du mois")
+                    .font(.headline)
+
+                Spacer()
+
+                Text("\(monthEvents.count) prestation(s)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            // Défilement indépendant du calendrier
+            if monthEvents.isEmpty {
+                EmptyState(
+                    title: "Aucune prestation ce mois-ci",
+                    subtitle: "Les prestations enregistrées apparaîtront ici."
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical) {
+                    LazyVGrid(columns: eventColumns, spacing: 12) {
+                        ForEach(monthEvents) { event in
+                            eventTile(event)
+                        }
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            }
+
+            if let errorMessage = errorMessage {
+                Text(errorMessage)
+                    .foregroundColor(.red)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SSTheme.background)
+        .onAppear(perform: reload)
+        .sheet(isPresented: $showingAdd) {
+            EventForm(initialDate: selectedDateForNewEvent) {
+                title, date, venue, startTime, endTime, address, clientID, total, deposit, status in
+                do {
+                    try Database.shared.addEvent(
+                        title: title,
+                        eventDate: date,
+                        venue: venue,
+                        startTime: startTime,
+                        endTime: endTime,
+                        venueAddress: address,
+                        clientID: clientID,
+                        totalAmount: total,
+                        deposit: deposit,
+                        status: status
+                    )
+                    reload()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+        .sheet(item: $selectedEvent) { event in
+            EventDetailView(event: event) {
+                reload()
+            }
+        }
+    }
+
+    // Vignette carrée interactive
+    private func eventTile(_ event: MusicEvent) -> some View {
+        let isSelected = highlightedEventID == event.id
+        let status = event.status
+        let statusText = status == "confirmed" ? "Confirmée" :
+                         status == "cancelled" ? "Annulée" : "En attente"
+        let statusColor: Color = status == "confirmed" ? SSTheme.success :
+                                 status == "cancelled" ? .red : SSTheme.warning
+
+        return Button {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                highlightedEventID = event.id
+            }
+            selectedEvent = event
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundColor(SSTheme.accent)
+
+                    Spacer()
+
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 8, height: 8)
+                }
+
+                Spacer(minLength: 0)
+
+                Text(event.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(SSTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text(formattedEventDate(event.eventDate))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(SSTheme.textSecondary)
+                    .lineLimit(1)
+
+                Text(event.startTime.isEmpty ? "Horaire à définir" : event.startTime)
+                    .font(.system(size: 11))
+                    .foregroundColor(SSTheme.accent)
+
+                Text(statusText)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(statusColor)
+                    .lineLimit(1)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .background(SSTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13)
+                    .stroke(
+                        isSelected ? SSTheme.accent : SSTheme.border,
+                        lineWidth: isSelected ? 1.8 : 1
+                    )
+            )
+            .shadow(
+                color: isSelected ? SSTheme.accent.opacity(0.32) : Color.clear,
+                radius: isSelected ? 9 : 0,
+                x: 0,
+                y: 0
+            )
+            .scaleEffect(isSelected ? 1.015 : 1)
+        }
+        .buttonStyle(.plain)
+        .animation(.easeInOut(duration: 0.22), value: isSelected)
+    }
+
+    private func formattedEventDate(_ value: String) -> String {
+        guard let date = parseDate(value) else { return value }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "dd MMM"
+        return formatter.string(from: date).uppercased()
+    }
+
+    private func changeMonth(_ offset: Int) {
+        if let next = Calendar.current.date(byAdding: .month, value: offset, to: month) {
+            month = next
+            highlightedEventID = nil
+        }
+    }
+
+    private func dateKey(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private func events(on date: Date) -> [MusicEvent] {
+        rows.filter { $0.eventDate == dateKey(date) }
+    }
+
+    private func parseDate(_ value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: value)
+    }
+
+    private func reload() {
+        do {
+            rows = try Database.shared.events()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct EventsView: View {
+    @State private var rows: [MusicEvent] = []
+    @State private var showingAdd = false
+    @State private var selectedEvent: MusicEvent?
+    @State private var eventForCharges: MusicEvent?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Prestations et réservations").font(.title2.bold())
+                    Text("Mariages, soirées privées et concerts").foregroundColor(.secondary)
+                }
+                Spacer()
+                Button { showingAdd = true } label: {
+                    Label("Nouvelle prestation", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            }
+
+            if rows.isEmpty {
+                EmptyState(title: "Aucune prestation enregistrée",
+                           subtitle: "Créez votre première réservation pour un mariage ou une soirée.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 9) {
+                        ForEach(rows) { event in
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Text(event.title).font(.headline).foregroundColor(SSTheme.textPrimary)
+                                    Spacer()
+                                    Text(event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente")
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 9).padding(.vertical, 4)
+                                        .background(event.status == "confirmed" ? Color.green.opacity(0.15) : event.status == "cancelled" ? Color.red.opacity(0.12) : Color.orange.opacity(0.15))
+                                        .clipShape(Capsule())
+                                }
+                                Text("\(event.eventDate) • \(event.startTime.isEmpty ? "Horaire non renseigné" : event.startTime + (event.endTime.isEmpty ? "" : " – " + event.endTime)) • \(event.venue)")
+                                    .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                HStack {
+                                    Text(event.clientName.isEmpty ? "Client non précisé" : event.clientName)
+                                        .foregroundColor(SSTheme.textPrimary)
+                                    Spacer()
+                                    Text(String(format: "Total %.2f DT  •  Acompte %.2f DT  •  Solde %.2f DT",
+                                                event.totalAmount, event.deposit, event.balance))
+                                        .font(.caption.monospacedDigit()).foregroundColor(SSTheme.textSecondary)
+                                }
+                                HStack {
+                                    Spacer()
+                                    Button("Détails") { selectedEvent = event }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                    Button("Gérer les charges") { eventForCharges = event }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                }
+                            }
+                            .padding(13)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .ssCard(padding: 0, radius: 10)
+                        }
+                    }
+                    .padding(2)
+                }
+                .background(SSTheme.background)
+            }
+            if let errorMessage = errorMessage { Text(errorMessage).foregroundColor(.red) }
+        }
+        .onAppear(perform: reload)
+        .sheet(isPresented: $showingAdd) {
+            EventForm { title, date, venue, startTime, endTime, address, clientID, total, deposit, status in
+                do {
+                    try Database.shared.addEvent(title: title, eventDate: date, venue: venue,
+                                                 startTime: startTime, endTime: endTime,
+                                                 venueAddress: address, clientID: clientID,
+                                                 totalAmount: total, deposit: deposit, status: status)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedEvent) { event in
+            EventDetailView(event: event) { reload() }
+        }
+        .sheet(item: $eventForCharges) { event in
+            EventChargesView(event: event).ssModalSurface()
+        }
+    }
+
+    private func reload() { rows = (try? Database.shared.events()) ?? [] }
+}
+
+struct EventDetailView: View {
+    @State var event: MusicEvent
+    let onUpdated: () -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var showingEdit = false
+    @State private var errorMessage: String?
+    @State private var showingCancelConfirmation = false
+    @State private var showingCharges = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(event.title).font(.title2.bold())
+                    Text("Fiche de prestation • #\(event.id)").font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button("Fermer") { presentationMode.wrappedValue.dismiss() }
+            }
+            Divider()
+            Group {
+                detailLine("Date", event.eventDate)
+                detailLine("Horaires", event.startTime.isEmpty ? "Non renseignés" : event.startTime + (event.endTime.isEmpty ? "" : " – " + event.endTime))
+                detailLine("Client", event.clientName.isEmpty ? "Non renseigné" : event.clientName)
+                detailLine("Salle / lieu", event.venue.isEmpty ? "Non renseigné" : event.venue)
+                detailLine("Adresse", event.venueAddress.isEmpty ? "Non renseignée" : event.venueAddress)
+                detailLine("Artistes affectés", event.artistNames.isEmpty ? "À définir" : event.artistNames.joined(separator: ", "))
+                detailLine("Statut", event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente")
+            }
+            Divider()
+            Text("SITUATION FINANCIÈRE").font(.caption.bold()).foregroundColor(.secondary)
+            HStack(spacing: 10) {
+                metric("Total", event.totalAmount)
+                metric("Acompte", event.deposit)
+                metric("Solde", event.balance)
+            }
+            if let errorMessage = errorMessage { Text(errorMessage).font(.caption).foregroundColor(.red) }
+            Spacer(minLength: 4)
+            HStack {
+                Button("Exporter le contrat PDF") { exportContract() }
+                Button("Gérer les charges") {
+                    showingCharges = true
+                }
+                .buttonStyle(.bordered)
+                Spacer()
+                if event.status != "cancelled" {
+                    Button("Annuler la prestation") { showingCancelConfirmation = true }
+                        .foregroundColor(.red)
+                }
+                Button("Modifier") { showingEdit = true }.buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            }
+        }
+        .padding(24)
+        .frame(minWidth: 650, idealWidth: 720, minHeight: 520, idealHeight: 600)
+        .ssModalSurface()
+        .sheet(isPresented: $showingEdit) {
+            EventEditForm(event: event) { title, date, venue, start, end, address, clientID, total, deposit, status in
+                do {
+                    try Database.shared.updateEvent(id: event.id, title: title, eventDate: date,
+                                                    venue: venue, startTime: start, endTime: end,
+                                                    venueAddress: address, clientID: clientID,
+                                                    totalAmount: total, deposit: deposit, status: status)
+                    if let refreshed = try Database.shared.events().first(where: { $0.id == event.id }) {
+                        event = refreshed
+                    }
+                    onUpdated()
+                    showingEdit = false
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(isPresented: $showingCharges) {
+            EventChargesView(event: event).ssModalSurface()
+        }
+        .confirmationDialog("Annuler cette prestation ?", isPresented: $showingCancelConfirmation, titleVisibility: .visible) {
+            Button("Confirmer l'annulation", role: .destructive) {
+                do {
+                    try Database.shared.updateEventStatus(id: event.id, status: "cancelled")
+                    if let refreshed = try Database.shared.events().first(where: { $0.id == event.id }) { event = refreshed }
+                    onUpdated()
+                } catch { errorMessage = error.localizedDescription }
+            }
+            Button("Ne pas annuler", role: .cancel) {}
+        } message: {
+            Text("La prestation sera marquée comme annulée. Elle et ses données financières resteront dans l'historique.")
+        }
+    }
+
+    private func detailLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label).foregroundColor(.secondary).frame(width: 145, alignment: .leading)
+            Text(value).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.callout)
+    }
+
+    private func metric(_ title: String, _ value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Text(String(format: "%.2f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(11)
+        .background(SSTheme.accentSoft).clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func exportContract() {
+        let panel = NSSavePanel()
+        panel.allowedFileTypes = ["pdf"]
+        panel.nameFieldStringValue = "Contrat-SevenSkies-\(event.id).pdf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let client = event.clientName.isEmpty ? "Non renseigné" : event.clientName
+        let text = """
+        SEVEN SKIES BAND
+        CONTRAT / BON DE RÉSERVATION
+
+        Référence : SS-\(event.id)
+        Type de prestation : \(event.title)
+        Date : \(event.eventDate)
+        Horaires : \(event.startTime) – \(event.endTime)
+        Lieu : \(event.venue)
+        Adresse : \(event.venueAddress)
+
+        CLIENT
+        \(client)
+
+        CONDITIONS FINANCIÈRES
+        Montant total : \(String(format: "%.2f DT", event.totalAmount))
+        Acompte reçu : \(String(format: "%.2f DT", event.deposit))
+        Solde restant : \(String(format: "%.2f DT", event.balance))
+
+        Statut : \(event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente")
+
+        Les parties reconnaissent les informations ci-dessus comme base de réservation.
+
+        Signature du client :                         Signature Seven Skies :
+
+
+        Date : ____ / ____ / ______
+        """
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 595, height: 842))
+        view.string = text
+        view.font = NSFont(name: "Helvetica", size: 12)
+        view.textContainerInset = NSSize(width: 38, height: 38)
+        let pdf = view.dataWithPDF(inside: view.bounds)
+        do { try pdf.write(to: url) }
+        catch { errorMessage = "Export PDF impossible : \(error.localizedDescription)" }
+    }
+}
+
+
+// Sélecteur circulaire d'heure inspiré du cadran des alarmes iOS.
+// Compatible macOS 12 / Swift 5.7 : heures 00–23 et minutes par pas de 5.
+struct ClockTimeField: View {
+    let title: String
+    @Binding var value: String
+    @State private var showingClock = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Button { showingClock = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                    Text(normalizedClockTime(value) ?? "20:00")
+                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down").font(.caption)
+                }
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(SSTheme.input)
+                .cornerRadius(9)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showingClock, arrowEdge: .bottom) {
+                CircularClockPicker(value: $value) { showingClock = false }
+                    .frame(width: 300, height: 370)
+                    .padding(16)
+                    .foregroundColor(SSTheme.textPrimary)
+                    .background(SSTheme.surface)
+                    .environment(\.colorScheme, .light)
+                    .tint(SSTheme.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16)
+                        .stroke(SSTheme.border, lineWidth: 1))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct CircularClockPicker: View {
+    @Binding var value: String
+    let onDone: () -> Void
+    @State private var hour: Int = 20
+    @State private var minute: Int = 0
+    @State private var selectingMinutes = false
+
+    private var selectedValue: Int { selectingMinutes ? minute / 5 : hour }
+    private var divisionCount: Int { selectingMinutes ? 12 : 24 }
+
+    private func angle(for value: Int) -> Double {
+        Double(value) * 2.0 * Double.pi / Double(divisionCount) - Double.pi / 2.0
+    }
+
+    private func updateFromDrag(_ point: CGPoint, in size: CGSize) {
+        let dx = point.x - size.width / 2
+        let dy = point.y - size.height / 2
+        var radians = atan2(dy, dx) + Double.pi / 2
+        if radians < 0 { radians += 2 * Double.pi }
+        let raw = Int((radians / (2 * Double.pi) * Double(divisionCount)).rounded()) % divisionCount
+        if selectingMinutes { minute = raw * 5 } else { hour = raw }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Choisir l’heure").font(.headline)
+            HStack(spacing: 8) {
+                Button { selectingMinutes = false } label: {
+                    Text(String(format: "%02d", hour))
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .foregroundColor(selectingMinutes ? .secondary : .white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(selectingMinutes ? Color.clear : SSTheme.accent).cornerRadius(8)
+                }.buttonStyle(.plain)
+                Text(":").font(.system(size: 30, weight: .semibold))
+                Button { selectingMinutes = true } label: {
+                    Text(String(format: "%02d", minute))
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .foregroundColor(selectingMinutes ? .white : .secondary)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(selectingMinutes ? SSTheme.accent : Color.clear).cornerRadius(8)
+                }.buttonStyle(.plain)
+            }
+            ClockDialView(hour: hour, minute: minute, selectingMinutes: selectingMinutes,
+                          divisionCount: divisionCount, selectedValue: selectedValue) { point, size in
+                updateFromDrag(point, in: size)
+            }
+            HStack {
+                Button("Annuler") { onDone() }
+                Spacer()
+                Button(selectingMinutes ? "Terminé" : "Suivant : minutes") {
+                    if selectingMinutes {
+                        value = String(format: "%02d:%02d", hour, minute)
+                        onDone()
+                    } else {
+                        selectingMinutes = true
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(SSTheme.accent)
+            }
+        }
+        .padding(12)
+        .background(SSTheme.surface)
+        .foregroundColor(SSTheme.textPrimary)
+        .onAppear {
+            let parts = (normalizedClockTime(value) ?? "20:00").split(separator: ":")
+            hour = Int(parts.first ?? "20") ?? 20
+            minute = Int(parts.last ?? "00") ?? 0
+            minute = Int((Double(minute) / 5.0).rounded()) * 5 % 60
+        }
+    }
+}
+
+
+// Cadran extrait en vues simples pour éviter le dépassement du type-checker SwiftUI.
+struct ClockDialView: View {
+    let hour: Int
+    let minute: Int
+    let selectingMinutes: Bool
+    let divisionCount: Int
+    let selectedValue: Int
+    let onDrag: (CGPoint, CGSize) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            let radius = side * 0.40
+            ZStack {
+                Circle()
+                    .fill(SSTheme.background)
+                    .frame(width: side * 0.90, height: side * 0.90)
+                ClockDialLabels(divisionCount: divisionCount, selectedValue: selectedValue,
+                                selectingMinutes: selectingMinutes, center: center, radius: radius)
+                ClockHandsView(hour: hour, minute: minute, center: center, radius: radius,
+                               selectingMinutes: selectingMinutes)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                onDrag(gesture.location, proxy.size)
+            })
+        }
+    }
+}
+
+struct ClockDialLabels: View {
+    let divisionCount: Int
+    let selectedValue: Int
+    let selectingMinutes: Bool
+    let center: CGPoint
+    let radius: CGFloat
+
+    private func labelPosition(_ index: Int) -> CGPoint {
+        let angle = Double(index) * 2.0 * Double.pi / Double(divisionCount) - Double.pi / 2.0
+        return CGPoint(x: center.x + CGFloat(cos(angle)) * radius,
+                       y: center.y + CGFloat(sin(angle)) * radius)
+    }
+
+    var body: some View {
+        ForEach(0..<divisionCount, id: \.self) { index in
+            let label = selectingMinutes ? index * 5 : index
+            Text(String(format: "%02d", label))
+                .font(.system(size: selectingMinutes ? 11 : 10,
+                              weight: index == selectedValue ? .bold : .medium,
+                              design: .rounded))
+                .foregroundColor(index == selectedValue ? SSTheme.textPrimary : SSTheme.textSecondary)
+                .frame(width: 27, height: 27)
+                .background(index == selectedValue ? SSTheme.accent : Color.clear)
+                .clipShape(Circle())
+                .position(labelPosition(index))
+        }
+    }
+}
+
+struct ClockHandsView: View {
+    let hour: Int
+    let minute: Int
+    let center: CGPoint
+    let radius: CGFloat
+    let selectingMinutes: Bool
+
+    private var hourEnd: CGPoint {
+        let value = Double(hour % 12) + Double(minute) / 60.0
+        let angle = value * 2.0 * Double.pi / 12.0 - Double.pi / 2.0
+        return CGPoint(x: center.x + CGFloat(cos(angle)) * radius * 0.62,
+                       y: center.y + CGFloat(sin(angle)) * radius * 0.62)
+    }
+
+    private var minuteEnd: CGPoint {
+        let angle = Double(minute) * 2.0 * Double.pi / 60.0 - Double.pi / 2.0
+        return CGPoint(x: center.x + CGFloat(cos(angle)) * radius * 0.88,
+                       y: center.y + CGFloat(sin(angle)) * radius * 0.88)
+    }
+
+    var body: some View {
+        ZStack {
+            hand(to: hourEnd, color: SSTheme.accent,
+                 width: selectingMinutes ? 5 : 6)
+            hand(to: minuteEnd, color: SSTheme.accent,
+                 width: selectingMinutes ? 4 : 3)
+            Circle().fill(SSTheme.accent)
+                .frame(width: 14, height: 14).position(center)
+            Circle().fill(Color.white).frame(width: 5, height: 5).position(center)
+        }
+    }
+
+    private func hand(to end: CGPoint, color: Color, width: CGFloat) -> some View {
+        Path { path in
+            path.move(to: center)
+            path.addLine(to: end)
+        }
+        .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+}
+
+struct EventEditForm: View {
+    let event: MusicEvent
+    let save: (String, String, String, String, String, String, Int?, Double, Double, String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var title: String
+    @State private var date: String
+    @State private var venue: String
+    @State private var start: String
+    @State private var end: String
+    @State private var address: String
+    @State private var clientID: Int
+    @State private var clientMode: String = "existing"
+    @State private var newClientName = ""
+    @State private var total: String
+    @State private var deposit: String
+    @State private var status: String
+    @State private var clients: [(id: Int, name: String)] = []
+    @State private var errorMessage: String?
+
+    init(event: MusicEvent, save: @escaping (String, String, String, String, String, String, Int?, Double, Double, String) -> Void) {
+        self.event = event
+        self.save = save
+        _title = State(initialValue: event.title)
+        _date = State(initialValue: event.eventDate)
+        _venue = State(initialValue: event.venue)
+        _start = State(initialValue: event.startTime)
+        _end = State(initialValue: event.endTime)
+        _address = State(initialValue: event.venueAddress)
+        _clientID = State(initialValue: event.clientID ?? -1)
+        _total = State(initialValue: String(format: "%.2f", event.totalAmount))
+        _deposit = State(initialValue: String(format: "%.2f", event.deposit))
+        _status = State(initialValue: event.status)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Modifier la prestation").ssModalTitle()
+
+            GroupBox("Informations générales") {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Type de prestation", text: $title)
+                    TextField("Date (AAAA-MM-JJ)", text: $date)
+                    HStack(spacing: 14) {
+                        ClockTimeField(title: "Début", value: $start)
+                        ClockTimeField(title: "Fin", value: $end)
+                    }
+                    TextField("Salle / lieu", text: $venue)
+                    TextField("Adresse complète", text: $address)
+                }
+            }
+
+            GroupBox("Client") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Mode client", selection: $clientMode) {
+                        Text("Client existant").tag("existing")
+                        Text("Nouveau client").tag("new")
+                    }
+                    if clientMode == "existing" {
+                        Picker("Client", selection: $clientID) {
+                            Text("Non renseigné").tag(-1)
+                            ForEach(clients, id: \.id) { client in
+                                Text(client.name).tag(client.id)
+                            }
+                        }
+                    } else {
+                        TextField("Nom du nouveau client *", text: $newClientName)
+                        Text("Le nouveau client sera ajouté au carnet et trié alphabétiquement.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            GroupBox("Statut et règlement") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Statut", selection: $status) {
+                        Text("En attente").tag("pending")
+                        Text("Confirmée").tag("confirmed")
+                        Text("Annulée").tag("cancelled")
+                    }
+                    TextField("Montant total (DT)", text: $total)
+                    TextField("Acompte reçu (DT)", text: $deposit)
+                }
+            }
+
+            if let errorMessage = errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    do {
+                        let selectedClientID: Int?
+                        if clientMode == "new" {
+                            selectedClientID = try Database.shared.addOrFindClient(name: newClientName)
+                        } else {
+                            selectedClientID = clientID >= 0 ? clientID : nil
+                        }
+                        save(title.trimmingCharacters(in: .whitespacesAndNewlines), date, venue, start, end, address,
+                             selectedClientID,
+                             Double(total.replacingOccurrences(of: ",", with: ".")) ?? 0,
+                             Double(deposit.replacingOccurrences(of: ",", with: ".")) ?? 0, status)
+                        presentationMode.wrappedValue.dismiss()
+                    } catch { errorMessage = error.localizedDescription }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || date.isEmpty ||
+                          (clientMode == "new" && newClientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }
+        .padding(24).frame(width: 600)
+        .ssModalSurface()
+        .onAppear {
+            clients = (try? Database.shared.clientChoices()) ?? []
+            if event.clientID == nil { clientMode = "existing" }
+        }
+    }
+
+}
+
+struct EventForm: View {
+    let save: (String, String, String, String, String, String, Int?, Double, Double, String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var title = "Mariage"
+    @State private var date: String
+    @State private var venue = ""
+    @State private var startTime = "20:00"
+    @State private var endTime = "01:00"
+    @State private var venueAddress = ""
+    @State private var clientMode = "existing"
+    @State private var clientID = -1
+    @State private var newClientName = ""
+    @State private var total = ""
+    @State private var deposit = ""
+    @State private var status = "pending"
+    @State private var clients: [(id: Int, name: String)] = []
+    @State private var errorMessage: String?
+
+    init(initialDate: String = ISO8601DateFormatter().string(from: Date()).components(separatedBy: "T").first ?? "",
+         save: @escaping (String, String, String, String, String, String, Int?, Double, Double, String) -> Void) {
+        self.save = save
+        _date = State(initialValue: initialDate)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nouvelle prestation").ssModalTitle()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Group {
+                        Text("INFORMATIONS GÉNÉRALES")
+                            .ssModalSection()
+                        TextField("Type de prestation (mariage, soirée…)", text: $title)
+                        TextField("Date (AAAA-MM-JJ)", text: $date)
+                    }
+
+                    Divider()
+
+                    Group {
+                        Text("HORAIRES ET LIEU")
+                            .ssModalSection()
+                        HStack(spacing: 14) {
+                            ClockTimeField(title: "Début", value: $startTime)
+                            ClockTimeField(title: "Fin", value: $endTime)
+                        }
+                        TextField("Salle / lieu", text: $venue)
+                        TextField("Adresse complète", text: $venueAddress)
+                    }
+
+                    Divider()
+
+                    Group {
+                        Text("CLIENT ET FINANCES")
+                            .ssModalSection()
+                        SSDropdown(
+                            title: "Mode client",
+                            selection: $clientMode,
+                            options: [
+                                SSDropdownOption(title: "Client existant", value: "existing"),
+                                SSDropdownOption(title: "Nouveau client", value: "new")
+                            ]
+                        )
+                        if clientMode == "existing" {
+                            SSDropdown(
+                                title: "Client",
+                                selection: $clientID,
+                                options: [SSDropdownOption(title: "Non renseigné", value: -1)] + clients.map {
+                                    SSDropdownOption(title: $0.name, value: $0.id)
+                                }
+                            )
+                        } else {
+                            TextField("Nom / raison sociale du nouveau client *", text: $newClientName)
+                        }
+                        Text("Les nouveaux clients seront ajoutés automatiquement au carnet des clients.")
+                            .font(.caption).foregroundColor(.secondary)
+                        TextField("Montant total (DT)", text: $total)
+                        TextField("Acompte reçu (DT)", text: $deposit)
+                        SSDropdown(
+                            title: "Statut",
+                            selection: $status,
+                            options: [
+                                SSDropdownOption(title: "En attente", value: "pending"),
+                                SSDropdownOption(title: "Confirmée", value: "confirmed"),
+                                SSDropdownOption(title: "Annulée", value: "cancelled")
+                            ]
+                        )
+                    }
+                    if let errorMessage = errorMessage {
+                        Text(errorMessage).font(.caption).foregroundColor(.red)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+
+            Divider()
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") { saveEvent() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || date.isEmpty ||
+                              (clientMode == "new" && newClientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            }
+        }
+        .padding(24)
+        .frame(minWidth: 560, idealWidth: 600, minHeight: 620, idealHeight: 680)
+        .ssModalSurface()
+        .onAppear { reloadClients() }
+    }
+
+    private func reloadClients() {
+        clients = ((try? Database.shared.clientChoices()) ?? []).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private func saveEvent() {
+        guard let normalizedStart = normalizedClockTime(startTime),
+              let normalizedEnd = normalizedClockTime(endTime) else {
+            errorMessage = "Horaire invalide. Exemples acceptés : 21, 2130, 930 ou 21:30."
+            return
+        }
+        do {
+            let resolvedClientID: Int?
+            if clientMode == "new" {
+                resolvedClientID = try Database.shared.addOrFindClient(name: newClientName)
+                reloadClients()
+            } else {
+                resolvedClientID = clientID >= 0 ? clientID : nil
+            }
+            save(title.trimmingCharacters(in: .whitespacesAndNewlines),
+                 date, venue, normalizedStart, normalizedEnd, venueAddress,
+                 resolvedClientID,
+                 Double(total.replacingOccurrences(of: ",", with: ".")) ?? 0,
+                 Double(deposit.replacingOccurrences(of: ",", with: ".")) ?? 0,
+                 status)
+            presentationMode.wrappedValue.dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct EventChargesView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    let event: MusicEvent
+    @State private var expenses: [EventExpense] = []
+    @State private var showingExpense = false
+    @State private var showingStaff = false
+    @State private var showingRental = false
+    @State private var showingArtist = false
+    @State private var selectedFeeForPayment: EventArtistFee?
+    @State private var selectedFeeForEdit: EventArtistFee?
+    @State private var selectedFeeForHistory: EventArtistFee?
+    @State private var artistFees: [EventArtistFee] = []
+    @State private var totals = (expenses: 0.0, staff: 0.0, rentals: 0.0, artists: 0.0)
+    @State private var errorMessage: String?
+
+    private var totalCosts: Double { totals.expenses + totals.staff + totals.rentals + totals.artists }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Charges — \(event.title)").ssModalTitle()
+            Text("\(event.eventDate) • \(event.startTime.isEmpty ? "Horaire non renseigné" : event.startTime + (event.endTime.isEmpty ? "" : " – " + event.endTime)) • \(event.venue)")
+                .foregroundColor(.secondary)
+            if !event.venueAddress.isEmpty {
+                Text(event.venueAddress).font(.caption).foregroundColor(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button("Ajouter une dépense") { showingExpense = true }
+                Button("Ajouter du staff") { showingStaff = true }
+                Button("Location sonorisation") { showingRental = true }
+                Button("Affecter un artiste") { showingArtist = true }
+            }
+            .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            List {
+                Section("Dépenses diverses") {
+                    if expenses.isEmpty {
+                        Text("Aucune dépense diverse").foregroundColor(.secondary)
+                    } else {
+                        ForEach(expenses) { item in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(item.description).font(.headline)
+                                    Text("\(item.category) • \(item.supplier) • \(item.paymentStatus)")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text(String(format: "%.2f DT", item.amount))
+                            }
+                        }
+                    }
+                }
+                Section("Cachets des artistes") {
+                    if artistFees.isEmpty {
+                        Text("Aucun artiste affecté à cette prestation").foregroundColor(.secondary)
+                    } else {
+                        ForEach(artistFees) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.artistName).font(.headline)
+                                    Text(String(format: "Convenu %.2f DT • Payé %.2f DT • Reste %.2f DT",
+                                                item.agreedFee, item.paidAmount, item.remaining))
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Button("Modifier") { selectedFeeForEdit = item }
+                                    .buttonStyle(.bordered)
+                                Button("Paiement") { selectedFeeForPayment = item }
+                                    .buttonStyle(.bordered)
+                                Button("Historique") { selectedFeeForHistory = item }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+                Section("Récapitulatif") {
+                    HStack { Text("Cachets artistes"); Spacer(); Text(String(format: "%.2f DT", totals.artists)) }
+                    HStack { Text("Dépenses diverses"); Spacer(); Text(String(format: "%.2f DT", totals.expenses)) }
+                    HStack { Text("Staff"); Spacer(); Text(String(format: "%.2f DT", totals.staff)) }
+                    HStack { Text("Locations"); Spacer(); Text(String(format: "%.2f DT", totals.rentals)) }
+                    HStack {
+                        Text("Total des charges").bold()
+                        Spacer()
+                        Text(String(format: "%.2f DT", totalCosts)).bold()
+                    }
+                    HStack {
+                        Text("Résultat opérationnel provisoire")
+                        Spacer()
+                        Text(String(format: "%.2f DT", event.totalAmount - totalCosts))
+                            .foregroundColor(event.totalAmount - totalCosts >= 0 ? .green : .red)
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .background(SSTheme.surface)
+            .cornerRadius(10)
+            if let errorMessage = errorMessage { Text(errorMessage).font(.system(size: 13)).foregroundColor(SSTheme.danger) }
+            HStack {
+                Spacer()
+                Button("Fermer") { presentationMode.wrappedValue.dismiss() }
+            }
+        }
+        .padding(24).frame(minWidth: 760, minHeight: 560)
+        .onAppear(perform: reload)
+        .sheet(isPresented: $showingExpense) {
+            ExpenseForm { category, description, supplier, amount, status in
+                do {
+                    try Database.shared.addExpense(eventID: event.id, category: category,
+                        description: description, supplier: supplier, amount: amount, paymentStatus: status)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(isPresented: $showingStaff) {
+            StaffExpenseForm { name, role, type, fee in
+                do {
+                    try Database.shared.addStaffExpense(eventID: event.id, name: name,
+                        role: role, staffType: type, fee: fee)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(isPresented: $showingRental) {
+            RentalForm { supplier, equipment, rental, delivery, installation in
+                do {
+                    try Database.shared.addRentalExpense(eventID: event.id, supplier: supplier,
+                        equipment: equipment, rental: rental, delivery: delivery, installation: installation)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(isPresented: $showingArtist) {
+            ArtistFeeForm { artistID, artistName, defaultFee, agreedFee, paidAmount in
+                do {
+                    try Database.shared.addArtistFee(eventID: event.id, artistID: artistID,
+                        artistName: artistName, defaultFee: defaultFee,
+                        agreedFee: agreedFee, paidAmount: paidAmount)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedFeeForPayment) { fee in
+            ArtistFeePaymentForm(fee: fee) { paymentAmount in
+                do {
+                    try Database.shared.updateArtistFeePayment(id: fee.id,
+                        paymentAmount: paymentAmount)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedFeeForEdit) { fee in
+            ArtistFeeEditForm(fee: fee) { newFee, note in
+                do {
+                    try Database.shared.updateArtistAgreedFee(id: fee.id, newFee: newFee, note: note)
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
+        .sheet(item: $selectedFeeForHistory) { fee in
+            ArtistFeeHistoryView(fee: fee).ssModalSurface()
+        }
+    }
+
+    private func reload() {
+        expenses = (try? Database.shared.expenses(eventID: event.id)) ?? []
+        artistFees = (try? Database.shared.eventArtistFees(eventID: event.id)) ?? []
+        totals = Database.shared.eventCostTotals(eventID: event.id)
+    }
+}
+
+struct ArtistFeeForm: View {
+    let save: (Int, String, Double, Double, Double) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var artists: [Artist] = []
+    @State private var selectedArtistID = 0
+    @State private var agreedFee = ""
+    @State private var paidAmount = "0"
+
+    private var selectedArtist: Artist? { artists.first(where: { $0.id == selectedArtistID }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Affecter un artiste").font(.title2.bold())
+            if artists.isEmpty {
+                Text("Ajoutez d'abord un artiste dans le menu Artistes.")
+                    .foregroundColor(.secondary)
+            } else {
+                Picker("Artiste", selection: $selectedArtistID) {
+                    ForEach(artists) { artist in
+                        Text(artist.name).tag(artist.id)
+                    }
+                }
+                if let artist = selectedArtist {
+                    Text(String(format: "Cachet habituel : %.2f DT", artist.fee))
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                TextField("Cachet convenu pour cet événement (DT)", text: $agreedFee)
+                TextField("Montant déjà payé (DT)", text: $paidAmount)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    if let artist = selectedArtist {
+                        save(artist.id, artist.name, artist.fee,
+                             Double(agreedFee.replacingOccurrences(of: ",", with: ".")) ?? artist.fee,
+                             Double(paidAmount.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedArtist == nil)
+            }
+        }
+        .padding(24).frame(width: 460)
+        .ssModalSurface()
+        .ssModalSurface()
+        .onAppear {
+            artists = (try? Database.shared.artistChoices()) ?? []
+            if let first = artists.first {
+                selectedArtistID = first.id
+                agreedFee = String(format: "%.2f", first.fee)
+            }
+        }
+    }
+}
+
+struct ArtistFeeEditForm: View {
+    let fee: EventArtistFee
+    let save: (Double, String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var amount = ""
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Modifier le cachet — \(fee.artistName)").font(.title2.bold())
+            Text(String(format: "Ancien cachet : %.2f DT", fee.agreedFee))
+                .foregroundColor(.secondary)
+            TextField("Nouveau cachet convenu (DT)", text: $amount)
+            TextField("Motif de la modification", text: $note)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(Double(amount.replacingOccurrences(of: ",", with: ".")) ?? fee.agreedFee, note)
+                    presentationMode.wrappedValue.dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled((Double(amount.replacingOccurrences(of: ",", with: ".")) ?? -1) < fee.paidAmount)
+            }
+        }
+        .padding(24).frame(width: 440)
+        .ssModalSurface()
+        .onAppear { amount = String(format: "%.2f", fee.agreedFee) }
+    }
+}
+
+struct ArtistFeeHistoryView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    let fee: EventArtistFee
+    @State private var rows: [ArtistFeeHistoryEntry] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Historique — \(fee.artistName)").font(.title2.bold())
+            Text(String(format: "Cachet actuel : %.2f DT • Payé : %.2f DT • Reste : %.2f DT",
+                        fee.agreedFee, fee.paidAmount, fee.remaining))
+                .font(.caption).foregroundColor(.secondary)
+            if rows.isEmpty {
+                Text("Aucun mouvement enregistré pour le moment.")
+                    .foregroundColor(.secondary)
+            } else {
+                List(rows) { row in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.entryType).font(.headline)
+                            Text([row.createdAt, row.note].filter { !$0.isEmpty }.joined(separator: " • "))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Text(String(format: "%+.2f DT", row.amount))
+                            .monospacedDigit()
+                    }
+                }
+            }
+            HStack { Spacer(); Button("Fermer") { presentationMode.wrappedValue.dismiss() } }
+        }
+        .padding(20).frame(minWidth: 560, minHeight: 380)
+        .onAppear { rows = (try? Database.shared.artistFeeHistory(id: fee.id)) ?? [] }
+    }
+}
+
+struct ArtistFeePaymentForm: View {
+    let fee: EventArtistFee
+    let save: (Double) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var paymentAmount = ""
+
+    private var parsedAmount: Double? {
+        Double(paymentAmount.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+    }
+    private var remaining: Double { max(0, fee.agreedFee - fee.paidAmount) }
+    private var isValid: Bool {
+        guard let amount = parsedAmount else { return false }
+        return amount > 0 && amount <= remaining + 0.0001
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Enregistrer un versement — \(fee.artistName)").font(.title2.bold())
+            Text(String(format: "Cachet convenu : %.2f DT", fee.agreedFee))
+                .foregroundColor(.secondary)
+            Text(String(format: "Déjà payé : %.2f DT", fee.paidAmount))
+                .foregroundColor(.secondary)
+            Text(String(format: "Reste à payer : %.2f DT", remaining))
+                .fontWeight(.semibold)
+            TextField("Montant du nouveau versement (DT)", text: $paymentAmount)
+            Text("Saisissez uniquement le montant que vous versez maintenant.")
+                .font(.caption).foregroundColor(.secondary)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    guard let amount = parsedAmount, isValid else { return }
+                    save(amount)
+                    presentationMode.wrappedValue.dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!isValid)
+            }
+        }
+        .padding(24).frame(width: 440)
+        .ssModalSurface()
+    }
+}
+
+struct ExpenseForm: View {
+    let save: (String, String, String, Double, String) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var category = "Transport"
+    @State private var description = ""
+    @State private var supplier = ""
+    @State private var amount = ""
+    @State private var status = "pending"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nouvelle dépense").font(.title2.bold())
+            Picker("Catégorie", selection: $category) {
+                ForEach(["Transport", "Repas", "Hébergement", "Communication", "Sous-traitance", "Autre"], id: \.self) { Text($0) }
+            }
+            TextField("Description", text: $description)
+            TextField("Fournisseur", text: $supplier)
+            TextField("Montant (DT)", text: $amount)
+            Picker("Paiement", selection: $status) {
+                Text("En attente").tag("pending")
+                Text("Payé").tag("paid")
+                Text("Partiellement payé").tag("partial")
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(category, description, supplier, Double(amount.replacingOccurrences(of: ",", with: ".")) ?? 0, status)
+                    presentationMode.wrappedValue.dismiss()
+                }.disabled(description.trimmingCharacters(in: .whitespaces).isEmpty || (Double(amount.replacingOccurrences(of: ",", with: ".")) ?? 0) <= 0)
+            }
+        }.padding(24).frame(width: 420)
+        .ssModalSurface()
+    }
+}
+
+struct StaffExpenseForm: View {
+    let save: (String, String, String, Double) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var name = ""
+    @State private var role = ""
+    @State private var type = "occasional"
+    @State private var fee = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Affecter un membre du staff").font(.title2.bold())
+            TextField("Nom complet", text: $name)
+            TextField("Fonction (sonorisation, matériel, manutention…)", text: $role)
+            Picker("Type de collaboration", selection: $type) {
+                Text("Permanent").tag("permanent")
+                Text("Occasionnel").tag("occasional")
+            }
+            TextField("Rémunération (DT)", text: $fee)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(name, role, type, Double(fee.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    presentationMode.wrappedValue.dismiss()
+                }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }.padding(24).frame(width: 420)
+        .ssModalSurface()
+    }
+}
+
+struct RentalForm: View {
+    let save: (String, String, Double, Double, Double) -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var supplier = ""
+    @State private var equipment = "Sonorisation complète"
+    @State private var rental = ""
+    @State private var delivery = "0"
+    @State private var installation = "0"
+    private func number(_ value: String) -> Double {
+        Double(value.replacingOccurrences(of: ",", with: ".")) ?? 0
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Location externe de sonorisation").font(.title2.bold())
+            TextField("Prestataire / fournisseur", text: $supplier)
+            TextField("Matériel loué", text: $equipment)
+            TextField("Prix de location (DT)", text: $rental)
+            TextField("Livraison (DT)", text: $delivery)
+            TextField("Installation (DT)", text: $installation)
+            Text("Total location : \(String(format: "%.2f DT", number(rental) + number(delivery) + number(installation)))")
+                .font(.headline).foregroundColor(.teal)
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") {
+                    save(supplier, equipment, number(rental), number(delivery), number(installation))
+                    presentationMode.wrappedValue.dismiss()
+                }.disabled(supplier.trimmingCharacters(in: .whitespaces).isEmpty || number(rental) <= 0)
+            }
+        }.padding(24).frame(width: 440)
+        .ssModalSurface()
+    }
+}
+
+struct EmptyState: View {
+    let title: String
+    let subtitle: String
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "tray").font(.system(size: 34)).foregroundColor(.secondary)
+            Text(title).font(.headline)
+            Text(subtitle).font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct RemunerationView: View {
+    @State private var rows: [RemunerationRecord] = []
+    @State private var selectedRecord: RemunerationRecord?
+    @State private var historyRecord: RemunerationRecord?
+    @State private var showBatchPayment = false
+    @State private var errorMessage: String?
+
+    private var totalDue: Double { rows.reduce(0) { $0 + $1.agreedFee } }
+    private var totalPaid: Double { rows.reduce(0) { $0 + $1.paidAmount } }
+    private var totalRemaining: Double { rows.reduce(0) { $0 + $1.remaining } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Rémunérations").font(.title2.bold())
+                    Text("Suivi des cachets et versements par prestation")
+                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                }
+                Spacer()
+                Button("Paiement groupé") { showBatchPayment = true }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                    .disabled(!rows.contains(where: { $0.remaining > 0.009 }))
+                    .sheet(isPresented: $showBatchPayment, onDismiss: reload) {
+                        RemunerationBatchPaymentForm(records: rows.filter { $0.remaining > 0.009 }) { items in
+                            try Database.shared.recordRemunerationBatchPayments(items)
+                        }
+                        .ssModalSurface()
+                    }
+                Button(action: reload) { Label("Actualiser", systemImage: "arrow.clockwise") }
+            }
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                FinanceMetric(title: "Total convenu", value: totalDue, tint: .blue)
+                FinanceMetric(title: "Total déjà payé", value: totalPaid, tint: SSTheme.success)
+                FinanceMetric(title: "Reste à payer", value: totalRemaining, tint: SSTheme.warning)
+            }
+            if let errorMessage = errorMessage {
+                Text(errorMessage).foregroundColor(SSTheme.danger)
+            }
+            if rows.isEmpty {
+                EmptyState(title: "Aucune rémunération enregistrée",
+                           subtitle: "Les cachets des artistes et les affectations du staff apparaîtront ici.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 9) {
+                        ForEach(rows) { item in
+                            remunerationRow(item)
+                        }
+                    }.padding(2)
+                }
+            }
+        }
+        .onAppear(perform: reload)
+        .sheet(item: $selectedRecord, onDismiss: reload) { item in
+            RemunerationPaymentForm(record: item) { amount, note in
+                if item.source == "artist" {
+                    try Database.shared.updateArtistFeePayment(id: item.sourceID, paymentAmount: amount)
+                } else {
+                    try Database.shared.updateStaffPayment(eventStaffID: item.sourceID, paymentAmount: amount, note: note)
+                }
+            }
+            .ssModalSurface()
+        }
+        .sheet(item: $historyRecord) { item in
+            RemunerationHistoryView(record: item)
+                .ssModalSurface()
+        }
+    }
+
+    private func remunerationRow(_ item: RemunerationRecord) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.personName).font(.headline)
+                    Text([item.role, item.eventTitle, item.eventDate].filter { !$0.isEmpty }.joined(separator: " • "))
+                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                }
+                Spacer()
+                Text(item.source == "artist" ? "ARTISTE" : "STAFF")
+                    .font(.system(size: 9, weight: .bold)).foregroundColor(SSTheme.accent)
+            }
+            HStack {
+                Text(String(format: "Convenu %.2f DT", item.agreedFee))
+                Text("•")
+                Text(String(format: "Payé %.2f DT", item.paidAmount))
+                Text("•")
+                Text(String(format: "Reste %.2f DT", item.remaining))
+                    .foregroundColor(item.remaining > 0.009 ? SSTheme.warning : SSTheme.success)
+                Spacer()
+                Button("Historique") { historyRecord = item }
+                    .buttonStyle(.bordered).controlSize(.small)
+                if item.remaining > 0.009 {
+                    Button("Enregistrer un versement") { selectedRecord = item }
+                        .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                } else {
+                    Label("Réglé", systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundColor(SSTheme.success)
+                }
+            }
+            .font(.caption.monospacedDigit())
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 0, radius: 10)
+    }
+
+    private func reload() {
+        do {
+            rows = try Database.shared.remunerationRecords()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct RemunerationBatchPaymentForm: View {
+    let records: [RemunerationRecord]
+    let onSave: ([RemunerationBatchPayment]) throws -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var amounts: [String: String] = [:]
+    @State private var note = "Paiement groupé"
+    @State private var errorMessage: String?
+
+    private var payments: [RemunerationBatchPayment] {
+        records.compactMap { record in
+            guard let raw = amounts[record.id],
+                  let value = Double(raw.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)),
+                  value.isFinite, value > 0 else { return nil }
+            return RemunerationBatchPayment(id: record.id, source: record.source,
+                sourceID: record.sourceID, amount: value, note: note.isEmpty ? "Paiement groupé" : note)
+        }
+    }
+
+    private var invalidAmountExists: Bool {
+        records.contains { record in
+            guard let raw = amounts[record.id], !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+            guard let value = Double(raw.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) else { return true }
+            return !value.isFinite || value < 0 || value > record.remaining + 0.0001
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Paiement groupé").font(.title2.bold())
+            Text("Saisissez un montant pour chaque personne à payer. Laissez les autres lignes vides.")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(records) { record in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.personName).font(.subheadline.weight(.semibold))
+                                    Text("\(record.source == "artist" ? "Artiste" : "Staff") • \(record.eventTitle)")
+                                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                }
+                                Spacer()
+                                Text(String(format: "Solde %.2f DT", record.remaining))
+                                    .font(.caption.monospacedDigit()).foregroundColor(SSTheme.warning)
+                            }
+                            TextField("Montant à verser (DT)", text: amountBinding(for: record))
+                        }
+                        .padding(10).ssCard(padding: 0, radius: 9)
+                    }
+                }
+            }
+            TextField("Note commune / mode de paiement", text: $note)
+            if let errorMessage = errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
+            }
+            HStack {
+                Text("Total à verser : \(String(format: "%.2f", payments.reduce(0) { $0 + $1.amount })) DT")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer les versements") { save() }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                    .disabled(payments.isEmpty || invalidAmountExists)
+            }
+        }
+        .padding(22).frame(width: 560, height: 560)
+        .onAppear {
+            amounts = Dictionary(uniqueKeysWithValues: records.map { ($0.id, "") })
+        }
+    }
+
+    private func amountBinding(for record: RemunerationRecord) -> Binding<String> {
+        Binding(get: { amounts[record.id] ?? "" }, set: { amounts[record.id] = $0 })
+    }
+
+    private func save() {
+        guard !payments.isEmpty, !invalidAmountExists else {
+            errorMessage = "Vérifiez les montants saisis avant de continuer."
+            return
+        }
+        do {
+            try onSave(payments)
+            presentationMode.wrappedValue.dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct RemunerationHistoryView: View {
+    let record: RemunerationRecord
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var entries: [RemunerationHistoryEntry] = []
+    @State private var errorMessage: String?
+
+    private var historyTotal: Double { entries.reduce(0) { $0 + $1.amount } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text("Historique des versements").font(.title2.bold())
+            Text(record.personName).font(.headline)
+            Text("\(record.eventTitle) • \(record.eventDate)")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Total enregistré").font(.caption).foregroundColor(SSTheme.textSecondary)
+                    Text(String(format: "%.2f DT", historyTotal)).font(.title3.bold())
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("Cachet convenu").font(.caption).foregroundColor(SSTheme.textSecondary)
+                    Text(String(format: "%.2f DT", record.agreedFee)).font(.title3.bold())
+                }
+            }
+            Divider()
+            if let errorMessage = errorMessage {
+                Text(errorMessage).foregroundColor(SSTheme.danger)
+            } else if entries.isEmpty {
+                EmptyState(title: "Aucun versement", subtitle: "Aucun paiement n'est encore enregistré pour cette rémunération.")
+                    .frame(height: 130)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(entries) { entry in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: "banknote").foregroundColor(SSTheme.success)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(entry.note.isEmpty ? "Versement" : entry.note).font(.subheadline.weight(.semibold))
+                                    Text(entry.paidAt).font(.caption).foregroundColor(SSTheme.textSecondary)
+                                }
+                                Spacer()
+                                Text(String(format: "%.2f DT", entry.amount))
+                                    .font(.subheadline.monospacedDigit().bold())
+                            }
+                            .padding(11)
+                            .ssCard(padding: 0, radius: 9)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Fermer") { presentationMode.wrappedValue.dismiss() }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+            }
+        }
+        .padding(22).frame(width: 520, height: 440)
+        .onAppear(perform: loadHistory)
+    }
+
+    private func loadHistory() {
+        do {
+            entries = try Database.shared.remunerationPaymentHistory(source: record.source, sourceID: record.sourceID)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct RemunerationPaymentForm: View {
+    let record: RemunerationRecord
+    let onSave: (Double, String) throws -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var amountText = ""
+    @State private var note = ""
+    @State private var errorMessage: String?
+
+    private var amount: Double? {
+        Double(amountText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+    }
+    private var isValid: Bool {
+        guard let amount = amount else { return false }
+        return amount.isFinite && amount > 0 && amount <= record.remaining + 0.0001
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Versement — \(record.personName)").font(.title2.bold())
+            Text("\(record.eventTitle) • \(record.eventDate)")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            Text(String(format: "Montant convenu : %.2f DT", record.agreedFee))
+            Text(String(format: "Déjà payé : %.2f DT", record.paidAmount))
+            Text(String(format: "Reste à payer : %.2f DT", record.remaining))
+                .fontWeight(.semibold).foregroundColor(SSTheme.warning)
+            TextField("Montant versé maintenant (DT)", text: $amountText)
+            TextField("Note / mode de paiement (facultatif)", text: $note)
+            if let errorMessage = errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer") { save() }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                    .disabled(!isValid)
+            }
+        }
+        .padding(24).frame(width: 460)
+        .ssModalSurface()
+        .onAppear { amountText = String(format: "%.2f", record.remaining) }
+    }
+
+    private func save() {
+        guard let value = amount, isValid else {
+            errorMessage = "Saisissez un montant valide, inférieur ou égal au solde."
+            return
+        }
+        do {
+            try onSave(value, note.isEmpty ? "Versement enregistré" : note)
+            presentationMode.wrappedValue.dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct FinanceView: View {
+    @State private var rows: [MusicEvent] = []
+    @State private var errorMessage: String?
+    @State private var refundEvent: MusicEvent?
+    @State private var refundTotal: Double = 0
+
+    private var activeRows: [MusicEvent] {
+        rows.filter { $0.status != "cancelled" }
+    }
+
+    private var revenue: Double {
+        activeRows.reduce(0) { $0 + $1.totalAmount }
+    }
+
+    private var deposits: Double {
+        rows.reduce(0) { $0 + $1.deposit }
+    }
+
+    private var balances: Double {
+        activeRows.reduce(0) { $0 + $1.balance }
+    }
+
+    private var expenses: Double {
+        rows.reduce(0) { partial, event in
+            let costs = Database.shared.eventCostTotals(eventID: event.id)
+            return partial + costs.expenses + costs.staff + costs.rentals
+        }
+    }
+
+    private var operatingResult: Double {
+        revenue - expenses
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            headerSection
+            metricsSection
+            detailSection
+            footerSection
+        }
+        .onAppear(perform: reload)
+        .sheet(item: $refundEvent, onDismiss: reload) { event in
+            RefundFormView(event: event) { amount, note in
+                try Database.shared.addEventRefund(eventID: event.id, amount: amount, note: note)
+            }
+            .ssModalSurface()
+        }
+    }
+
+    private var headerSection: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Vue financière").font(.title2.bold())
+                Text("Synthèse des prestations enregistrées")
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button(action: reload) {
+                Label("Actualiser", systemImage: "arrow.clockwise")
+            }
+        }
+    }
+
+    private var metricsSection: some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible()),
+                GridItem(.flexible()),
+                GridItem(.flexible())
+            ],
+            spacing: 12
+        ) {
+            FinanceMetric(title: "Chiffre d'affaires prévu", value: revenue, tint: .blue)
+            FinanceMetric(title: "Acomptes conservés", value: deposits, tint: .teal)
+            FinanceMetric(title: "Remboursements effectués", value: refundTotal, tint: .orange)
+            FinanceMetric(title: "Soldes à encaisser", value: balances, tint: .orange)
+            FinanceMetric(title: "Charges enregistrées", value: expenses, tint: .red)
+            FinanceMetric(
+                title: "Résultat opérationnel provisoire",
+                value: operatingResult,
+                tint: operatingResult >= 0 ? .green : .red
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var detailSection: some View {
+        Text("Détail par prestation").font(.headline)
+        Text("Les prestations annulées sont exclues du chiffre d'affaires prévu. Les acomptes conservés diminuent automatiquement à chaque remboursement enregistré.")
+            .font(.caption)
+            .foregroundColor(SSTheme.textSecondary)
+
+        if rows.isEmpty {
+            EmptyState(
+                title: "Aucune donnée financière",
+                subtitle: "Créez une prestation dans Agenda pour commencer le suivi."
+            )
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 9) {
+                    ForEach(rows) { event in
+                        FinanceEventRow(event: event) {
+                            refundEvent = event
+                        }
+                    }
+                }
+                .padding(2)
+            }
+            .background(SSTheme.background)
+        }
+    }
+
+    private var footerSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Attention : le résultat est provisoire. Il exclut les cachets des artistes, les impôts et les frais généraux non saisis.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if let errorMessage = errorMessage {
+                Text(errorMessage).foregroundColor(.red)
+            }
+        }
+    }
+
+    private func reload() {
+        do {
+            rows = try Database.shared.events()
+            refundTotal = try Database.shared.totalRefunds()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct FinanceEventRow: View {
+    let event: MusicEvent
+    let onRefund: () -> Void
+
+    private var costs: (expenses: Double, staff: Double, rentals: Double, artists: Double) {
+        Database.shared.eventCostTotals(eventID: event.id)
+    }
+
+    private var totalCosts: Double {
+        costs.expenses + costs.staff + costs.rentals
+    }
+
+    private var refunds: [EventRefund] {
+        (try? Database.shared.eventRefunds(eventID: event.id)) ?? []
+    }
+
+    private var refundedTotal: Double {
+        refunds.reduce(0) { $0 + $1.amount }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            titleLine
+            Text("\(event.eventDate) • \(event.clientName.isEmpty ? "Client non précisé" : event.clientName)")
+                .font(.caption)
+                .foregroundColor(SSTheme.textSecondary)
+            amountsLine
+
+            if event.status == "cancelled" {
+                refundLine
+                refundHistory
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 0, radius: 10)
+    }
+
+    private var titleLine: some View {
+        HStack {
+            Text(event.title)
+                .font(.headline)
+                .foregroundColor(SSTheme.textPrimary)
+            Spacer()
+            Text(String(format: "%.2f DT", event.totalAmount))
+                .font(.headline.monospacedDigit())
+                .foregroundColor(SSTheme.textPrimary)
+        }
+    }
+
+    private var amountsLine: some View {
+        HStack {
+            Text(String(format: "Acompte conservé %.2f DT", event.deposit))
+            Text("•")
+            Text(String(format: "Solde %.2f DT", event.balance))
+            Spacer()
+            Text(String(format: "Charges %.2f DT", totalCosts))
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundColor(SSTheme.textSecondary)
+    }
+
+    private var refundLine: some View {
+        HStack {
+            Text(String(format: "Remboursé : %.2f DT", refundedTotal))
+                .font(.caption)
+                .foregroundColor(SSTheme.textSecondary)
+            Spacer()
+            if event.deposit > 0.009 {
+                Button(action: onRefund) {
+                    Label("Enregistrer un remboursement", systemImage: "arrow.uturn.backward")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(SSTheme.accent)
+            } else {
+                Text("Aucun acompte à rembourser")
+                    .font(.caption)
+                    .foregroundColor(SSTheme.textSecondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var refundHistory: some View {
+        ForEach(refunds) { refund in
+            HStack {
+                Text(refund.refundDate)
+                Text(String(format: "• %.2f DT", refund.amount))
+                if !refund.note.isEmpty {
+                    Text("• " + refund.note).lineLimit(1)
+                }
+            }
+            .font(.caption)
+            .foregroundColor(SSTheme.textSecondary)
+        }
+    }
+}
+
+struct RefundFormView: View {
+    let event: MusicEvent
+    let onSave: (Double, String) throws -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var amountText: String
+    @State private var note = ""
+    @State private var errorMessage: String?
+
+    init(event: MusicEvent, onSave: @escaping (Double, String) throws -> Void) {
+        self.event = event
+        self.onSave = onSave
+        _amountText = State(initialValue: String(format: "%.2f", event.deposit))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Enregistrer un remboursement").font(.title2.bold())
+            Text(event.title).font(.headline)
+            Text("\(event.eventDate) • Acompte disponible : \(String(format: "%.2f", event.deposit)) DT")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+
+            Text("Montant remboursé (DT)").font(.caption.bold())
+            TextField("Ex. 500.00", text: $amountText)
+                .textFieldStyle(.roundedBorder)
+
+            Text("Motif / référence (facultatif)").font(.caption.bold())
+            TextField("Virement, espèces, référence…", text: $note)
+                .textFieldStyle(.roundedBorder)
+
+            if let errorMessage = errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
+            }
+
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Valider le remboursement") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(SSTheme.accent)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+    }
+
+    private func save() {
+        let normalized = amountText.replacingOccurrences(of: ",", with: ".")
+        guard let amount = Double(normalized), amount > 0 else {
+            errorMessage = "Saisissez un montant valide supérieur à zéro."
+            return
+        }
+        guard amount <= event.deposit + 0.0001 else {
+            errorMessage = String(format: "Le montant ne peut pas dépasser %.2f DT.", event.deposit)
+            return
+        }
+        do {
+            try onSave(amount, note)
+            presentationMode.wrappedValue.dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct FinanceMetric: View {
+    let title: String
+    let value: Double
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Text(String(format: "%.2f DT", value))
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .monospacedDigit().foregroundColor(tint)
+        }
+        .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+        .padding(14).background(SSTheme.surface).clipShape(RoundedRectangle(cornerRadius: 13)).overlay(RoundedRectangle(cornerRadius: 13).stroke(SSTheme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+    }
+}
+
+struct PlaceholderView: View {
+    let title: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold())
+            Text("Ce module sera développé dans une prochaine étape du sprint.")
+                .foregroundColor(.secondary)
+        }
+        .padding(24).frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
+        .background(SSTheme.surface).overlay(RoundedRectangle(cornerRadius: 16).stroke(SSTheme.border, lineWidth: 1)).clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+}

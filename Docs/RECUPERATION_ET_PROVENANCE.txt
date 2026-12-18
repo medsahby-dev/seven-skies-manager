@@ -1,0 +1,5 @@
+Fichiers source récupérés depuis la Library ChatGPT le 18 décembre 2026.
+Source principale : SevenSkiesManager-Remuneration-Phase1-Corrige.swift (9 novembre 2026, 09:57 environ), 185557 octets.
+Snapshot comparatif : SevenSkiesManager(3).swift (9 novembre 2026, 09:31 environ), 185837 octets.
+Script historique : build.sh déclarant 0.8.7.
+Note : un fichier d'échange indique que la branche REFONTE-PHASE2 avait une source d'environ 181K datée du 3 novembre, et une variante MONTEREY-FIX d'environ 177K. Ces sources exactes n'étaient pas présentes dans la Library récupérée ; ne pas les reconstituer à partir de fragments.
