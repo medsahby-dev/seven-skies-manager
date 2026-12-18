@@ -4561,7 +4561,8 @@ struct FinanceView: View {
     private var expenses: Double {
         rows.reduce(0) { partial, event in
             let costs = Database.shared.eventCostTotals(eventID: event.id)
-            return partial + costs.expenses + costs.staff + costs.rentals
+            // Même périmètre que l'écran Charges : cachets artistes inclus.
+            return partial + costs.expenses + costs.staff + costs.rentals + costs.artists
         }
     }
 
@@ -4650,7 +4651,7 @@ struct FinanceView: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Attention : le résultat est provisoire. Il exclut les cachets des artistes, les impôts et les frais généraux non saisis.")
+            Text("Attention : le résultat est provisoire. Il inclut les cachets des artistes, le personnel, les locations et les dépenses saisies, mais pas les impôts ni les frais généraux non saisis.")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let errorMessage = errorMessage {
@@ -4679,7 +4680,9 @@ private struct FinanceEventRow: View {
     }
 
     private var totalCosts: Double {
-        costs.expenses + costs.staff + costs.rentals
+        // Même périmètre que l'écran Charges : cachets artistes inclus.
+        let current = costs
+        return current.expenses + current.staff + current.rentals + current.artists
     }
 
     private var refunds: [EventRefund] {
