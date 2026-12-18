@@ -1,0 +1,9 @@
+// Scénarios complémentaires, exécutés dans un troisième processus sur une base de démonstration distincte.
+// Chaque lot a son propre fichier (TestsLot5.swift, TestsLot6.swift, TestsLot7.swift).
+extension RegressionTests {
+    static func runExtraScenarios(path: String) {
+        lot5(path: path)
+        lot6(path: path)
+        lot7(path: path)
+    }
+}

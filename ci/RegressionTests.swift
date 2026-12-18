@@ -45,7 +45,11 @@ struct RegressionTests {
         check(db.isUsingCustomDatabasePath, "base de test utilisée, pas la base réelle")
         check(db.databasePath == (path as NSString).expandingTildeInPath, "chemin de base = \(db.databasePath)")
 
-        if mode == "verify" { verifyPersistence(path: path) } else { runScenario(path: path) }
+        switch mode {
+        case "verify": verifyPersistence(path: path)
+        case "extra": runExtraScenarios(path: path)   // base distincte : voir ci/ExtraTests.swift
+        default: runScenario(path: path)
+        }
 
         print("\nRésultat : \(passes) réussi(s), \(failures) échec(s)")
         exit(failures == 0 ? 0 : 1)
