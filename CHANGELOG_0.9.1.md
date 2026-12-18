@@ -26,6 +26,8 @@ Aucune table, colonne ni migration n'a été ajoutée, modifiée ou supprimée.
 
 ## Interface
 - L'icône du menu Rémunérations est visible : le symbole « wallet » n'existe pas dans macOS.
+- Le logo d'origine est intégré, sans modification (`Resources/SevenSkiesLogo.jpeg`).
+- Barre latérale : avec le logo, une fenêtre à la hauteur minimale (650) coupait le haut du logo, le titre de la page et la ligne de version. La liste des menus défile désormais si la place manque.
 - Export PDF : API macOS 12 (`allowedContentTypes`). Il n'y a plus d'avertissement de compilation.
 
 ## Compilation
