@@ -2101,7 +2101,13 @@ final class Database {
 }
 
 struct MainView: View {
-    @State private var selection: AppSection = .dashboard
+    @State private var selection: AppSection = MainView.initialSection
+
+    // Écran affiché au démarrage : le tableau de bord, sauf demande explicite (captures d'écran de la CI).
+    private static var initialSection: AppSection {
+        let requested = ProcessInfo.processInfo.environment["SEVEN_SKIES_INITIAL_SECTION"] ?? ""
+        return AppSection.allCases.first { "\($0)" == requested } ?? .dashboard
+    }
     @State private var refreshToken = UUID()
     private let teal = SSTheme.accent
 
