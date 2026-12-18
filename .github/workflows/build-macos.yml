@@ -69,6 +69,10 @@ jobs:
         if: matrix.run_tests && hashFiles('ci/RegressionTests.swift') != ''
         run: mkdir -p ci-output && bash ci/run_regression_tests.sh 2>&1 | tee ci-output/tests-regression.log
 
+      - name: Captures de chaque écran principal
+        if: matrix.run_tests && hashFiles('ci/screens.sh') != ''
+        run: bash ci/screens.sh
+
       - name: Préparer les fichiers à télécharger
         if: always()
         run: |
@@ -112,6 +116,7 @@ jobs:
         run: |
           DEST="$(mktemp -d)"
           cp ci-output/*.png ci-output/*.log ci-output/*.sql "$DEST"/ 2>/dev/null || true
+          cp ci-output/ecrans/*.png "$DEST"/ 2>/dev/null || true
           cp build.log "$DEST"/ 2>/dev/null || true
           cd "$DEST"
           echo "Source : branche ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}" > LISEZMOI.txt
