@@ -1060,6 +1060,24 @@ final class Database {
     func updateEvent(id: Int, title: String, eventDate: String, venue: String,
                      startTime: String, endTime: String, venueAddress: String,
                      clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
+        // Une prestation qui a déjà fait l'objet d'un remboursement reste annulée et garde son acompte :
+        // sinon l'acompte conservé et le total des remboursements ne concorderaient plus.
+        if try eventRefundTotal(eventID: id) > 0.0001 {
+            let current = try prepare("SELECT deposit, status FROM events WHERE id = ?")
+            sqlite3_bind_int(current, 1, Int32(id))
+            guard sqlite3_step(current) == SQLITE_ROW else {
+                sqlite3_finalize(current)
+                throw dbError("Prestation introuvable.")
+            }
+            let currentDeposit = sqlite3_column_double(current, 0)
+            sqlite3_finalize(current)
+            guard status == "cancelled" else {
+                throw dbError("Cette prestation a déjà fait l'objet d'un remboursement : elle doit rester annulée.")
+            }
+            guard abs(deposit - currentDeposit) < 0.0001 else {
+                throw dbError(String(format: "Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (%.2f DT) ne peut plus être modifié ici.", currentDeposit))
+            }
+        }
         for assignedArtist in try eventArtistFees(eventID: id) {
             try validateArtistSchedule(eventID: id, artistID: assignedArtist.artistID,
                                        artistName: assignedArtist.artistName,
