@@ -741,11 +741,11 @@ final class Database {
     func initialize() throws {
         let fm = FileManager.default
         let url: URL
-        let override = ProcessInfo.processInfo.environment[Self.testDatabaseEnvironmentKey]?
+        let customPath = ProcessInfo.processInfo.environment[Self.testDatabaseEnvironmentKey]?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !override.isEmpty {
+        if !customPath.isEmpty {
             // Mode test : base désignée explicitement, la base habituelle n'est pas ouverte.
-            url = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+            url = URL(fileURLWithPath: (customPath as NSString).expandingTildeInPath)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             isUsingCustomDatabasePath = true
         } else {
@@ -3936,7 +3936,7 @@ struct RemunerationView: View {
                 FinanceMetric(title: "Reste à payer", value: totalRemaining, tint: SSTheme.warning)
             }
             if totalOverpaid > 0.009 {
-                Label(String(format: "Trop-perçus enregistrés : %.2f DT (%d rémunération(s)). Ils sont inclus dans « Total déjà payé » et ne réduisent pas le reste à payer.",
+                Label(String(format: "Trop-perçus enregistrés : %.2f DT (%ld rémunération(s)). Ils sont inclus dans « Total déjà payé » et ne réduisent pas le reste à payer.",
                              totalOverpaid, overpaidCount),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
@@ -4114,9 +4114,9 @@ struct RemunerationBatchPaymentForm: View {
             Button("Enregistrer les versements") { commit() }
             Button("Corriger les montants", role: .cancel) {}
         } message: {
-            Text(String(format: "%d versement(s) dépassent le reste à payer, pour un trop-perçu total de %.2f DT : %@.",
-                        overpaidLines.count, totalExcess,
-                        overpaidLines.map { $0.personName }.joined(separator: ", ")))
+            Text("\(overpaidLines.count) versement(s) dépassent le reste à payer, pour un trop-perçu total de "
+                 + String(format: "%.2f DT", totalExcess)
+                 + " : " + overpaidLines.map { $0.personName }.joined(separator: ", ") + ".")
         }
         .onAppear {
             amounts = Dictionary(uniqueKeysWithValues: records.map { ($0.id, "") })
