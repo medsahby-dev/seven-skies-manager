@@ -164,6 +164,7 @@ private struct SSFocusableField<Field: View>: View {
 
     var body: some View {
         field
+            .textFieldStyle(.plain)
             .focused($isFocused)
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
@@ -399,7 +400,7 @@ struct SevenSkiesManagerApp: App {
     var body: some Scene {
         WindowGroup {
             SplashRootView()
-                .frame(minWidth: 1000, idealWidth: 1200, minHeight: 650, idealHeight: 720)
+                .frame(minWidth: 1000, idealWidth: 1200, minHeight: 720, idealHeight: 760)
         }
         .windowStyle(.titleBar)
     }
@@ -2139,7 +2140,7 @@ struct MainView: View {
                 Spacer(minLength: 0)
             }
             .padding(30)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(SSTheme.background)
         }
         .textFieldStyle(SSInputFieldStyle())
