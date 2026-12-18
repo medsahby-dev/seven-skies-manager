@@ -3,7 +3,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="Seven Skies Manager"
 APP="$ROOT/build/$APP_NAME.app"
-SOURCE="$ROOT/Sources/SevenSkiesManager.swift"
+# Toutes les sources Swift : Sources/*.swift et Sources/Views/*.swift (compatible bash 3.2 de macOS).
+SOURCES=( "$ROOT"/Sources/*.swift "$ROOT"/Sources/*/*.swift )
 
 # Options (toutes facultatives ; sans option, le comportement est celui d'avant : Intel x86_64 seul).
 UNIVERSAL=0
@@ -27,7 +28,10 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 command -v swiftc >/dev/null || { echo "swiftc est introuvable. Installez les outils développeur Apple."; exit 1; }
-[[ -f "$SOURCE" ]] || { echo "Source introuvable : $SOURCE"; exit 1; }
+for f in "${SOURCES[@]}"; do
+  [[ -f "$f" ]] || { echo "Source introuvable : $f"; exit 1; }
+done
+echo "Sources compilées : ${#SOURCES[@]} fichiers"
 
 # Repart d'un paquet propre : aucune ancienne ressource ne reste par erreur dans l'application.
 rm -rf "$APP"
@@ -85,12 +89,12 @@ if [[ "$UNIVERSAL" == "1" ]]; then
   ARCHTMP="$(mktemp -d)"
   for arch in x86_64 arm64; do
     echo "Compilation ${arch}..."
-    swiftc "${SWIFT_FLAGS[@]}" -target "$arch-apple-macosx12.0" "$SOURCE" -o "$ARCHTMP/SevenSkiesManager-$arch"
+    swiftc "${SWIFT_FLAGS[@]}" -target "$arch-apple-macosx12.0" "${SOURCES[@]}" -o "$ARCHTMP/SevenSkiesManager-$arch"
   done
   lipo -create "$ARCHTMP/SevenSkiesManager-x86_64" "$ARCHTMP/SevenSkiesManager-arm64" -output "$BIN"
   rm -rf "$ARCHTMP"
 else
-  swiftc "${SWIFT_FLAGS[@]}" -target x86_64-apple-macosx12.0 "$SOURCE" -o "$BIN"
+  swiftc "${SWIFT_FLAGS[@]}" -target x86_64-apple-macosx12.0 "${SOURCES[@]}" -o "$BIN"
 fi
 echo "Architectures : $(lipo -archs "$BIN" 2>/dev/null || echo inconnues)"
 

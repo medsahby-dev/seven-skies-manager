@@ -2,7 +2,10 @@
 
 ## Contenu
 
-- `Sources/SevenSkiesManager.swift` : source principale retenue pour la reprise. Elle affiche `Version 0.9.0 • Local` dans l'interface et contient les modules de gestion, le module Rémunérations, les migrations SQLite additives et le style de champs.
+- `Sources/` : code de l'application. Depuis la 0.9.2, l'ancien fichier unique `SevenSkiesManager.swift` est découpé, sans réécriture, en fichiers thématiques :
+  - `App.swift` (démarrage, fenêtre principale), `Theme.swift` (couleurs, champs, composants communs), `Rules.swift` (règles de saisie et de rémunération), `Models.swift`, `Database.swift` (SQLite, migrations, sauvegardes), `Contract.swift` (contrat PDF) ;
+  - `Views/` : un fichier par écran (Agenda, Prestations, Charges, Clients, Artistes, Rémunérations, Finances, Paramètres, tableau de bord, sélecteur d'heure).
+- La source 0.9.0 d'origine reste consultable sur la branche `main` du dépôt GitHub.
 - `Docs/SevenSkiesManager-previous-snapshot-2026-11-09.swift` : snapshot antérieur utile pour comparer les changements de rémunération.
 - `Docs/build.sh.original-0.8.7` : ancien script de compilation, conservé à titre d'historique. Il pointait vers une arborescence différente et déclarait 0.8.7.
 - `build.sh` : script de compilation ajusté pour l'arborescence de ce dossier et macOS 12 Monterey (cible Intel x86_64).

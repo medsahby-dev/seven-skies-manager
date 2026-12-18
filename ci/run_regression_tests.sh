@@ -5,12 +5,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/ci-output"; mkdir -p "$OUT"
 WORK="$(mktemp -d)"
-# Le point d'entrée @main de l'application est retiré dans une COPIE temporaire : la source n'est pas modifiée.
-sed 's/^@main$//' "$ROOT/Sources/SevenSkiesManager.swift" > "$WORK/App.swift"
-[[ "$(grep -c '^@main$' "$WORK/App.swift" || true)" == "0" ]]
+# Les sources sont copiées dans un dossier temporaire et le point d'entrée @main de l'application y est retiré :
+# les fichiers de Sources/ ne sont pas modifiés.
+mkdir -p "$WORK/app"
+for f in "$ROOT"/Sources/*.swift "$ROOT"/Sources/*/*.swift; do
+  sed 's/^@main$//' "$f" > "$WORK/app/$(basename "$(dirname "$f")")-$(basename "$f")"
+done
+[[ "$(cat "$WORK"/app/*.swift | grep -c '^@main$' || true)" == "0" ]]
 swiftc -parse-as-library -target "$(uname -m)-apple-macosx12.0" \
   -framework SwiftUI -framework AppKit -lsqlite3 \
-  "$WORK/App.swift" "$ROOT"/ci/*.swift -o "$WORK/regression-tests"
+  "$WORK"/app/*.swift "$ROOT"/ci/*.swift -o "$WORK/regression-tests"
 DB="$OUT/demo-tests-regression.sqlite"
 rm -f "$DB"
 echo "### Exécution 1 : scénario complet"
