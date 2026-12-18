@@ -43,6 +43,24 @@ jobs:
           grep -q "minos 12.0" minos.txt
           plutil -p "build/Seven Skies Manager.app/Contents/Info.plist"
 
+      - name: Vérification du paquet (icône, signature ad hoc)
+        run: |
+          mkdir -p ci-output
+          APP="build/Seven Skies Manager.app"
+          # Journal copié dans un fichier ; toute commande en échec fait échouer l'étape (pas de groupe dans un tube).
+          exec > >(tee ci-output/verification-paquet.log) 2>&1
+          if [ -f Resources/SevenSkiesLogo.jpeg ]; then
+            test -f "$APP/Contents/Resources/AppIcon.icns" || { echo "ÉCHEC AppIcon.icns absent"; exit 1; }
+            echo "OK   AppIcon.icns présent ($(stat -f%z "$APP/Contents/Resources/AppIcon.icns") octets)"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist")" = "AppIcon" || { echo "ÉCHEC CFBundleIconFile"; exit 1; }
+            echo "OK   CFBundleIconFile = AppIcon"
+          else
+            echo "Logo absent : pas d'icône attendue"
+          fi
+          codesign --verify --verbose "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Signature|Identifier|Format"
+          echo "OK   signature ad hoc vérifiée"
+
       - name: Lancement et migrations sur bases de démonstration
         if: matrix.run_tests && hashFiles('ci/smoke_test.sh') != ''
         run: bash ci/smoke_test.sh
@@ -59,6 +77,25 @@ jobs:
           if [ -d "build/Seven Skies Manager.app" ]; then
             ditto -c -k --keepParent "build/Seven Skies Manager.app" "ci-output/Seven-Skies-Manager-${{ matrix.runner }}.zip"
           fi
+
+      # Après les tests : la version universelle optimisée remplace build/ (les tests ont déjà utilisé la version Intel).
+      - name: Compilation universelle optimisée (Intel + Apple Silicon)
+        run: |
+          mkdir -p ci-output
+          exec > >(tee ci-output/build-universel.log) 2>&1
+          ./build.sh --universal --release
+          BIN="build/Seven Skies Manager.app/Contents/MacOS/SevenSkiesManager"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "Architectures : $ARCHS"
+          echo "$ARCHS" | grep -qw x86_64
+          echo "$ARCHS" | grep -qw arm64
+          for arch in x86_64 arm64; do
+            otool -arch "$arch" -l "$BIN" | grep -A4 LC_BUILD_VERSION | grep -q "minos 12.0" || { echo "ÉCHEC $arch : minos différent de 12.0"; exit 1; }
+            echo "OK   $arch : minos 12.0"
+          done
+          codesign --verify --verbose "build/Seven Skies Manager.app"
+          echo "OK   signature ad hoc (universel)"
+          ditto -c -k --keepParent "build/Seven Skies Manager.app" ci-output/Seven-Skies-Manager-universel.zip
 
       - uses: actions/upload-artifact@v4
         if: always()
