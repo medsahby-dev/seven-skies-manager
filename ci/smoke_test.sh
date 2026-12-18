@@ -64,4 +64,17 @@ launch "$FRESH" lancement-base-vide
 [[ "$(sqlite3 "$FRESH" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")" -ge 13 ]] && ok "schéma complet créé (13 tables)" || ko "schéma incomplet"
 
 sqlite3 "$LEGACY" .schema > "$OUT/schema-apres-migration.sql"
+
+echo "== Sauvegarde automatique (lot 7)"
+BACKUPS=( "$OUT"/Sauvegardes/seven-skies-????-??-??_??????.sqlite )
+if [[ -f "${BACKUPS[0]}" ]]; then
+  ok "sauvegarde automatique créée au lancement : $(basename "${BACKUPS[0]}")"
+  [[ "${#BACKUPS[@]}" == "1" ]] && ok "une seule sauvegarde pour la journée malgré la relance" || ko "${#BACKUPS[@]} sauvegardes pour la même journée"
+  [[ "$(sqlite3 "${BACKUPS[0]}" "PRAGMA integrity_check")" == "ok" ]] && ok "sauvegarde intègre" || ko "sauvegarde corrompue"
+  # La sauvegarde est faite AVANT les migrations : elle conserve le schéma et les données d'origine.
+  [[ "$(sqlite3 "${BACKUPS[0]}" "SELECT title||'|'||deposit FROM events WHERE id=1")" == "Mariage démo|500.0" ]] && ok "sauvegarde = données d'origine" || ko "contenu de la sauvegarde inattendu"
+  [[ "$(sqlite3 "${BACKUPS[0]}" "SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='start_time'")" == "0" ]] && ok "sauvegarde prise avant les migrations (schéma ancien conservé)" || ko "sauvegarde prise après les migrations"
+else
+  ko "aucune sauvegarde automatique dans $OUT/Sauvegardes"
+fi
 exit $FAIL
