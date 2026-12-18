@@ -963,6 +963,21 @@ final class Database {
         if !existingEventColumns.contains("venue_address") {
             try execute("ALTER TABLE events ADD COLUMN venue_address TEXT NOT NULL DEFAULT ''")
         }
+
+        // Migration additive 0.9.2 : corrections tracées des versements (voir Docs/JUSTIFICATION_SCHEMA_0.9.2.md).
+        // Nouvelle table uniquement : aucune table existante n'est modifiée, aucune ligne n'est supprimée.
+        try execute("""
+            CREATE TABLE IF NOT EXISTS remuneration_corrections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL CHECK(source IN ('artist','staff')),
+                source_id INTEGER NOT NULL,
+                amount REAL NOT NULL CHECK(amount <> 0),
+                note TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_remuneration_corrections_source
+                ON remuneration_corrections(source, source_id);
+        """)
     }
 
     private func dbError(_ message: String) -> NSError {
@@ -1080,6 +1095,24 @@ final class Database {
     func updateEvent(id: Int, title: String, eventDate: String, venue: String,
                      startTime: String, endTime: String, venueAddress: String,
                      clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
+        // Une prestation qui a déjà fait l'objet d'un remboursement reste annulée et garde son acompte :
+        // sinon l'acompte conservé et le total des remboursements ne concorderaient plus.
+        if try eventRefundTotal(eventID: id) > 0.0001 {
+            let current = try prepare("SELECT deposit, status FROM events WHERE id = ?")
+            sqlite3_bind_int(current, 1, Int32(id))
+            guard sqlite3_step(current) == SQLITE_ROW else {
+                sqlite3_finalize(current)
+                throw dbError("Prestation introuvable.")
+            }
+            let currentDeposit = sqlite3_column_double(current, 0)
+            sqlite3_finalize(current)
+            guard status == "cancelled" else {
+                throw dbError("Cette prestation a déjà fait l'objet d'un remboursement : elle doit rester annulée.")
+            }
+            guard abs(deposit - currentDeposit) < 0.0001 else {
+                throw dbError(String(format: "Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (%.2f DT) ne peut plus être modifié ici.", currentDeposit))
+            }
+        }
         for assignedArtist in try eventArtistFees(eventID: id) {
             try validateArtistSchedule(eventID: id, artistID: assignedArtist.artistID,
                                        artistName: assignedArtist.artistName,
@@ -1438,15 +1471,26 @@ final class Database {
     }
 
     func remunerationPaymentHistory(source: String, sourceID: Int) throws -> [RemunerationHistoryEntry] {
-        let sql: String
+        let paymentsSQL: String
         if source == "artist" {
-            sql = "SELECT id, amount, note, paid_at FROM artist_payments WHERE artist_fee_id = ? ORDER BY paid_at DESC, id DESC"
+            paymentsSQL = "SELECT id, amount, note, paid_at FROM artist_payments WHERE artist_fee_id = ?"
         } else {
-            sql = "SELECT id, amount, note, paid_at FROM staff_payments WHERE event_staff_id = ? ORDER BY paid_at DESC, id DESC"
+            paymentsSQL = "SELECT id, amount, note, paid_at FROM staff_payments WHERE event_staff_id = ?"
         }
+        // Les corrections apparaissent dans le même historique, avec un identifiant négatif (aucun doublon d'id).
+        let sql = """
+            SELECT id, amount, note, paid_at FROM (
+                \(paymentsSQL)
+                UNION ALL
+                SELECT -id AS id, amount, 'Correction : ' || note AS note, created_at AS paid_at
+                FROM remuneration_corrections WHERE source = ? AND source_id = ?
+            ) ORDER BY paid_at DESC, id DESC
+            """
         let statement = try prepare(sql)
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_int(statement, 1, Int32(sourceID))
+        bind(source == "artist" ? "artist" : "staff", to: 2, in: statement)
+        sqlite3_bind_int(statement, 3, Int32(sourceID))
         var entries: [RemunerationHistoryEntry] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             entries.append(RemunerationHistoryEntry(
@@ -1725,11 +1769,15 @@ final class Database {
                 SELECT id, 'Modification du cachet' AS entry_type, new_fee - old_fee AS amount,
                        note, created_at
                 FROM artist_fee_changes WHERE artist_fee_id = ?
+                UNION ALL
+                SELECT -id AS id, 'Correction' AS entry_type, amount, note, created_at
+                FROM remuneration_corrections WHERE source = 'artist' AND source_id = ?
             ) ORDER BY created_at DESC, id DESC
             """)
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_int(statement, 1, Int32(id))
         sqlite3_bind_int(statement, 2, Int32(id))
+        sqlite3_bind_int(statement, 3, Int32(id))
         var rows: [ArtistFeeHistoryEntry] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             rows.append(ArtistFeeHistoryEntry(
@@ -1744,6 +1792,58 @@ final class Database {
     }
 
     func artistChoices() throws -> [Artist] { try artists() }
+
+    /// Corrige un versement déjà enregistré, sans rien effacer : la correction (positive ou négative)
+    /// est ajoutée à l'historique avec son motif, et le montant payé est recalculé.
+    func correctRemunerationPayment(source: String, sourceID: Int, amount: Double, note: String) throws {
+        guard source == "artist" || source == "staff" else { throw dbError("Type de rémunération inconnu.") }
+        guard amount.isFinite, abs(amount) > 0.0001 else {
+            throw dbError("Le montant de la correction doit être différent de zéro.")
+        }
+        let cleanedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedNote.isEmpty else { throw dbError("Le motif de la correction est obligatoire.") }
+        let table = source == "artist" ? "artist_fees" : "event_staff"
+
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let lookup = try prepare("SELECT paid_amount, agreed_fee FROM \(table) WHERE id = ?")
+            sqlite3_bind_int(lookup, 1, Int32(sourceID))
+            guard sqlite3_step(lookup) == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                throw dbError("Rémunération introuvable.")
+            }
+            let oldPaid = sqlite3_column_double(lookup, 0)
+            let agreed = sqlite3_column_double(lookup, 1)
+            sqlite3_finalize(lookup)
+
+            let newPaid = oldPaid + amount
+            guard newPaid >= -remunerationTolerance else {
+                throw dbError(String(format: "Correction impossible : le montant payé deviendrait négatif (déjà payé : %.2f DT).", oldPaid))
+            }
+            let storedPaid = max(0, newPaid)
+
+            let insert = try prepare("INSERT INTO remuneration_corrections(source, source_id, amount, note) VALUES(?,?,?,?)")
+            bind(source, to: 1, in: insert)
+            sqlite3_bind_int(insert, 2, Int32(sourceID))
+            sqlite3_bind_double(insert, 3, amount)
+            bind(cleanedNote, to: 4, in: insert)
+            let insertResult = sqlite3_step(insert)
+            sqlite3_finalize(insert)
+            guard insertResult == SQLITE_DONE else { throw dbError("Enregistrement de la correction impossible.") }
+
+            let update = try prepare("UPDATE \(table) SET paid_amount = ?, payment_status = ? WHERE id = ?")
+            sqlite3_bind_double(update, 1, storedPaid)
+            bind(remunerationStatus(paid: storedPaid, agreed: agreed), to: 2, in: update)
+            sqlite3_bind_int(update, 3, Int32(sourceID))
+            let updateResult = sqlite3_step(update)
+            sqlite3_finalize(update)
+            guard updateResult == SQLITE_DONE else { throw dbError("Mise à jour du montant payé impossible.") }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
 
     func eventCostTotals(eventID: Int) -> (expenses: Double, staff: Double, rentals: Double, artists: Double) {
         func scalar(_ sql: String) -> Double {
@@ -3314,6 +3414,8 @@ struct EventEditForm: View {
     @State private var status: String
     @State private var clients: [(id: Int, name: String)] = []
     @State private var errorMessage: String?
+    // Remboursements déjà enregistrés : le statut et l'acompte sont alors verrouillés (voir Database.updateEvent).
+    @State private var hasRefunds = false
 
     init(event: MusicEvent, save: @escaping (String, String, String, String, String, String, Int?, Double, Double, String) -> Void) {
         self.event = event
@@ -3375,8 +3477,17 @@ struct EventEditForm: View {
                         Text("Confirmée").tag("confirmed")
                         Text("Annulée").tag("cancelled")
                     }
+                    .disabled(hasRefunds)
                     TextField("Montant total (DT)", text: $total)
                     TextField("Acompte reçu (DT)", text: $deposit)
+                        .disabled(hasRefunds)
+                    if hasRefunds {
+                        Label("Un remboursement a été enregistré : la prestation reste annulée et l'acompte ne se modifie plus ici.",
+                              systemImage: "lock.fill")
+                            .font(.caption)
+                            .foregroundColor(SSTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -3425,6 +3536,7 @@ struct EventEditForm: View {
         .onAppear {
             clients = (try? Database.shared.clientChoices()) ?? []
             if event.clientID == nil { clientMode = "existing" }
+            hasRefunds = ((try? Database.shared.eventRefundTotal(eventID: event.id)) ?? 0) > 0.0001
         }
     }
 
@@ -4303,7 +4415,7 @@ struct RemunerationView: View {
             }
             .ssModalSurface()
         }
-        .sheet(item: $historyRecord) { item in
+        .sheet(item: $historyRecord, onDismiss: reload) { item in
             RemunerationHistoryView(record: item)
                 .ssModalSurface()
         }
@@ -4487,8 +4599,13 @@ struct RemunerationHistoryView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var entries: [RemunerationHistoryEntry] = []
     @State private var errorMessage: String?
+    @State private var showingCorrection = false
+    // Corrections enregistrées depuis l'ouverture de cette fenêtre (le record reçu est une copie figée).
+    @State private var correctionDelta: Double = 0
 
     private var historyTotal: Double { entries.reduce(0) { $0 + $1.amount } }
+    private var currentPaid: Double { record.paidAmount + correctionDelta }
+    private var currentOverpayment: Double { max(0, currentPaid - record.agreedFee) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -4507,8 +4624,8 @@ struct RemunerationHistoryView: View {
                     Text(String(format: "%.2f DT", record.agreedFee)).font(.title3.bold())
                 }
             }
-            if record.overpayment > 0.009 {
-                Label(String(format: "Trop-perçu : %.2f DT versés au-delà du montant convenu.", record.overpayment),
+            if currentOverpayment > 0.009 {
+                Label(String(format: "Trop-perçu : %.2f DT versés au-delà du montant convenu.", currentOverpayment),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
             }
@@ -4523,7 +4640,9 @@ struct RemunerationHistoryView: View {
                     LazyVStack(spacing: 8) {
                         ForEach(entries) { entry in
                             HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: "banknote").foregroundColor(SSTheme.success)
+                                // Les corrections ont un identifiant négatif (voir remunerationPaymentHistory).
+                                Image(systemName: entry.id < 0 ? "arrow.uturn.backward.circle" : "banknote")
+                                    .foregroundColor(entry.id < 0 ? SSTheme.warning : SSTheme.success)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(entry.note.isEmpty ? "Versement" : entry.note).font(.subheadline.weight(.semibold))
                                     Text(entry.paidAt).font(.caption).foregroundColor(SSTheme.textSecondary)
@@ -4539,19 +4658,116 @@ struct RemunerationHistoryView: View {
                 }
             }
             HStack {
+                Button("Corriger un versement") { showingCorrection = true }
+                    .buttonStyle(.bordered)
+                    .help("Ajoute une correction tracée (positive ou négative) sans effacer l'historique.")
                 Spacer()
                 Button("Fermer") { presentationMode.wrappedValue.dismiss() }
                     .buttonStyle(.borderedProminent).tint(SSTheme.accent)
             }
         }
-        .padding(22).frame(width: 520, height: 440)
+        .padding(22).frame(width: 520, height: 460)
         .onAppear(perform: loadHistory)
+        .sheet(isPresented: $showingCorrection) {
+            RemunerationCorrectionForm(personName: record.personName, currentPaid: currentPaid,
+                                       agreedFee: record.agreedFee) { amount, note in
+                try Database.shared.correctRemunerationPayment(source: record.source, sourceID: record.sourceID,
+                                                               amount: amount, note: note)
+                correctionDelta += amount
+                loadHistory()
+            }
+            .ssModalSurface()
+        }
     }
 
     private func loadHistory() {
         do {
             entries = try Database.shared.remunerationPaymentHistory(source: record.source, sourceID: record.sourceID)
             errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// Correction tracée d'un versement : montant signé (négatif pour retirer une somme saisie à tort), motif obligatoire.
+struct RemunerationCorrectionForm: View {
+    let personName: String
+    let currentPaid: Double
+    let agreedFee: Double
+    let onSave: (Double, String) throws -> Void
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var amountText = ""
+    @State private var note = ""
+    @State private var errorMessage: String?
+    @State private var confirming = false
+
+    // Montant signé : "-50", "-50,5", "+20" ou "20".
+    private var amount: Double? {
+        let cleaned = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "+", with: "")
+        guard let value = Double(cleaned), value.isFinite, abs(value) > 0.0001 else { return nil }
+        return value
+    }
+    private var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var resultingPaid: Double? { amount.map { currentPaid + $0 } }
+    private var isValid: Bool {
+        guard let paid = resultingPaid else { return false }
+        return hasNote && paid >= -0.0001
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Corriger un versement — \(personName)").font(.title2.bold())
+            Text(String(format: "Déjà payé : %.2f DT • Montant convenu : %.2f DT", currentPaid, agreedFee))
+                .foregroundColor(SSTheme.textSecondary)
+            TextField("Montant de la correction (DT), ex. -50 pour retirer 50", text: $amountText)
+            TextField("Motif de la correction *", text: $note)
+            Text("Rien n'est effacé : la correction s'ajoute à l'historique avec son motif.")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            if let paid = resultingPaid {
+                if paid < -0.0001 {
+                    Text(String(format: "Impossible : le montant payé deviendrait négatif (%.2f DT).", paid))
+                        .font(.caption).foregroundColor(SSTheme.danger)
+                } else {
+                    Text(String(format: "Après correction : payé %.2f DT, ", paid)
+                         + (paid > agreedFee + 0.009
+                                ? String(format: "trop-perçu %.2f DT", paid - agreedFee)
+                                : String(format: "reste à payer %.2f DT", max(0, agreedFee - paid))))
+                        .font(.callout.weight(.semibold))
+                }
+            } else if !amountText.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("Montant invalide : saisissez un nombre différent de zéro, par exemple -50.")
+                    .font(.caption).foregroundColor(SSTheme.danger)
+            }
+            if let errorMessage = errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { presentationMode.wrappedValue.dismiss() }
+                Button("Enregistrer la correction") { confirming = true }
+                    .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                    .disabled(!isValid)
+            }
+        }
+        .padding(24).frame(width: 480)
+        .alert("Enregistrer cette correction ?", isPresented: $confirming) {
+            Button("Enregistrer") { save() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text(String(format: "Correction de %+.2f DT pour ", amount ?? 0)
+                 + personName + ". Elle restera visible dans l'historique.")
+        }
+    }
+
+    private func save() {
+        guard let value = amount, isValid else { return }
+        do {
+            try onSave(value, note.trimmingCharacters(in: .whitespacesAndNewlines))
+            presentationMode.wrappedValue.dismiss()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -4660,7 +4876,8 @@ struct FinanceView: View {
     private var expenses: Double {
         rows.reduce(0) { partial, event in
             let costs = Database.shared.eventCostTotals(eventID: event.id)
-            return partial + costs.expenses + costs.staff + costs.rentals
+            // Même périmètre que l'écran Charges : cachets artistes inclus.
+            return partial + costs.expenses + costs.staff + costs.rentals + costs.artists
         }
     }
 
@@ -4749,7 +4966,7 @@ struct FinanceView: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Attention : le résultat est provisoire. Il exclut les cachets des artistes, les impôts et les frais généraux non saisis.")
+            Text("Attention : le résultat est provisoire. Il inclut les cachets des artistes, le personnel, les locations et les dépenses saisies, mais pas les impôts ni les frais généraux non saisis.")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let errorMessage = errorMessage {
@@ -4778,7 +4995,9 @@ private struct FinanceEventRow: View {
     }
 
     private var totalCosts: Double {
-        costs.expenses + costs.staff + costs.rentals
+        // Même périmètre que l'écran Charges : cachets artistes inclus.
+        let current = costs
+        return current.expenses + current.staff + current.rentals + current.artists
     }
 
     private var refunds: [EventRefund] {
