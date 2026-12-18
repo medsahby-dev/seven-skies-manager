@@ -5,6 +5,23 @@ APP_NAME="Seven Skies Manager"
 APP="$ROOT/build/$APP_NAME.app"
 SOURCE="$ROOT/Sources/SevenSkiesManager.swift"
 
+# Options (toutes facultatives ; sans option, le comportement est celui d'avant : Intel x86_64 seul).
+UNIVERSAL=0
+RELEASE=0
+usage() {
+  echo "Utilisation : ./build.sh [--universal] [--release]"
+  echo "  --universal  binaire universel Intel x86_64 + Apple Silicon arm64 (macOS 12 minimum)"
+  echo "  --release    compilation optimisée (-O)"
+}
+for arg in "$@"; do
+  case "$arg" in
+    --universal) UNIVERSAL=1 ;;
+    --release) RELEASE=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Option inconnue : $arg"; usage; exit 2 ;;
+  esac
+done
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Ce script doit être exécuté sur macOS."
   exit 1
@@ -40,7 +57,49 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-swiftc -parse-as-library -target x86_64-apple-macosx12.0 \
-  -framework SwiftUI -framework AppKit -lsqlite3 \
-  "$SOURCE" -o "$APP/Contents/MacOS/SevenSkiesManager"
+
+# Icône de l'application générée à partir du logo d'origine (le fichier source n'est jamais modifié).
+if [[ -f "$ROOT/Resources/SevenSkiesLogo.jpeg" ]] && command -v sips >/dev/null && command -v iconutil >/dev/null; then
+  ICONTMP="$(mktemp -d)"
+  ICONSET="$ICONTMP/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  ICON_OK=1
+  for size in 16 32 128 256 512; do
+    double=$((size * 2))
+    sips -s format png -z "$size" "$size" "$ROOT/Resources/SevenSkiesLogo.jpeg" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null 2>&1 || ICON_OK=0
+    sips -s format png -z "$double" "$double" "$ROOT/Resources/SevenSkiesLogo.jpeg" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null 2>&1 || ICON_OK=0
+  done
+  if [[ "$ICON_OK" == "1" ]] && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist" >/dev/null
+    echo "Icône de l'application générée depuis le logo."
+  else
+    echo "ATTENTION : génération de l'icône impossible ; l'application gardera l'icône générique."
+  fi
+  rm -rf "$ICONTMP"
+fi
+
+SWIFT_FLAGS=(-parse-as-library -framework SwiftUI -framework AppKit -lsqlite3)
+if [[ "$RELEASE" == "1" ]]; then SWIFT_FLAGS+=(-O); fi
+BIN="$APP/Contents/MacOS/SevenSkiesManager"
+if [[ "$UNIVERSAL" == "1" ]]; then
+  ARCHTMP="$(mktemp -d)"
+  for arch in x86_64 arm64; do
+    echo "Compilation $arch…"
+    swiftc "${SWIFT_FLAGS[@]}" -target "$arch-apple-macosx12.0" "$SOURCE" -o "$ARCHTMP/SevenSkiesManager-$arch"
+  done
+  lipo -create "$ARCHTMP/SevenSkiesManager-x86_64" "$ARCHTMP/SevenSkiesManager-arm64" -output "$BIN"
+  rm -rf "$ARCHTMP"
+else
+  swiftc "${SWIFT_FLAGS[@]}" -target x86_64-apple-macosx12.0 "$SOURCE" -o "$BIN"
+fi
+echo "Architectures : $(lipo -archs "$BIN" 2>/dev/null || echo inconnues)"
+
+# Signature ad hoc (pas d'identité Apple) : nécessaire sur Apple Silicon, sans effet négatif sur Intel.
+if command -v codesign >/dev/null; then
+  if codesign --force --deep --sign - "$APP" 2>/dev/null; then
+    codesign --verify "$APP" && echo "Signature ad hoc vérifiée."
+  else
+    echo "ATTENTION : la signature ad hoc a échoué ; l'application reste utilisable sur ce Mac."
+  fi
+fi
 echo "Application compilée : $APP"
