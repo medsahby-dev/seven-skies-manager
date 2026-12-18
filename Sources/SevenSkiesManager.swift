@@ -152,7 +152,19 @@ private final class SSFocusProbeView: NSView {
 
 private struct SSInputFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
-        configuration
+        SSFocusableField(field: configuration)
+    }
+}
+
+// Champ Seven Skies : l'anneau natif reste neutralisé, mais le champ actif reçoit un contour turquoise
+// (auparavant aucun indice ne montrait au clavier quel champ était en cours de saisie).
+private struct SSFocusableField<Field: View>: View {
+    let field: Field
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        field
+            .focused($isFocused)
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
             .font(.system(size: 14, weight: .regular))
@@ -160,9 +172,10 @@ private struct SSInputFieldStyle: TextFieldStyle {
             .background(SSTheme.input)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(SSTheme.border, lineWidth: 1)
+                    .stroke(isFocused ? SSTheme.accent : SSTheme.border, lineWidth: isFocused ? 2 : 1)
             )
             .cornerRadius(8)
+            .animation(.easeOut(duration: 0.12), value: isFocused)
             .background(SSFocusRingSuppressor().frame(width: 0, height: 0))
     }
 }
@@ -1787,6 +1800,7 @@ struct MainView: View {
         .groupBoxStyle(SSGroupBoxStyle())
         .tint(SSTheme.accent)
         .foregroundColor(SSTheme.textPrimary)
+        .environment(\.colorScheme, .light)
     }
 
     private var sidebar: some View {
@@ -2040,6 +2054,7 @@ struct ClientsView: View {
             }
             .padding(10)
             .background(SSTheme.input)
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(SSTheme.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 9))
 
             if filteredRows.isEmpty {
@@ -4561,11 +4576,9 @@ struct RefundFormView: View {
 
             Text("Montant remboursé (DT)").font(.caption.bold())
             TextField("Ex. 500.00", text: $amountText)
-                .textFieldStyle(.roundedBorder)
 
             Text("Motif / référence (facultatif)").font(.caption.bold())
             TextField("Virement, espèces, référence…", text: $note)
-                .textFieldStyle(.roundedBorder)
 
             if let errorMessage = errorMessage {
                 Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
