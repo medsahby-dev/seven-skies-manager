@@ -738,6 +738,26 @@ struct EventRefund: Identifiable {
     let createdAt: String
 }
 
+struct EventStaffAssignment: Identifiable {
+    let id: Int
+    let name: String
+    let role: String
+    let staffType: String
+    let agreedFee: Double
+    let paidAmount: Double
+    var overpayment: Double { max(0, paidAmount - agreedFee) }
+}
+
+struct EventRental: Identifiable {
+    let id: Int
+    let supplier: String
+    let equipment: String
+    let rentalAmount: Double
+    let deliveryAmount: Double
+    let installationAmount: Double
+    var total: Double { rentalAmount + deliveryAmount + installationAmount }
+}
+
 final class Database {
     static let shared = Database()
     private var db: OpaquePointer?
@@ -1748,6 +1768,121 @@ final class Database {
         return (a, c)
     }
 
+    // MARK: Lot 5 — compteurs, lignes de charges, modifications
+
+    func upcomingEventsCount() throws -> Int {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let statement = try prepare("SELECT COUNT(*) FROM events WHERE event_date >= ? AND status != 'cancelled'")
+        defer { sqlite3_finalize(statement) }
+        bind(formatter.string(from: Date()), to: 1, in: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw dbError("Comptage des prestations impossible.") }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    func staffAssignments(eventID: Int) throws -> [EventStaffAssignment] {
+        let statement = try prepare("""
+            SELECT id, staff_name, role, staff_type, agreed_fee, paid_amount
+            FROM event_staff WHERE event_id = ? ORDER BY staff_name COLLATE NOCASE
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var result: [EventStaffAssignment] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(EventStaffAssignment(
+                id: Int(sqlite3_column_int(statement, 0)),
+                name: string(statement, 1), role: string(statement, 2), staffType: string(statement, 3),
+                agreedFee: sqlite3_column_double(statement, 4), paidAmount: sqlite3_column_double(statement, 5)))
+        }
+        return result
+    }
+
+    func rentals(eventID: Int) throws -> [EventRental] {
+        let statement = try prepare("""
+            SELECT id, supplier_name, equipment_description, rental_amount, delivery_amount, installation_amount
+            FROM equipment_rentals WHERE event_id = ? ORDER BY id DESC
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(eventID))
+        var result: [EventRental] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            result.append(EventRental(
+                id: Int(sqlite3_column_int(statement, 0)),
+                supplier: string(statement, 1), equipment: string(statement, 2),
+                rentalAmount: sqlite3_column_double(statement, 3),
+                deliveryAmount: sqlite3_column_double(statement, 4),
+                installationAmount: sqlite3_column_double(statement, 5)))
+        }
+        return result
+    }
+
+    private func deleteRow(sql: String, id: Int, failure: String) throws {
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int(statement, 1, Int32(id))
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError(failure) }
+        guard sqlite3_changes(db) == 1 else { throw dbError("Ligne introuvable : rien n'a été supprimé.") }
+    }
+
+    // Dépenses et locations n'ont aucune ligne dépendante : leur suppression ne touche à rien d'autre.
+    func deleteExpense(id: Int) throws {
+        try deleteRow(sql: "DELETE FROM event_expenses WHERE id = ?", id: id, failure: "Suppression de la dépense impossible.")
+    }
+
+    func deleteRental(id: Int) throws {
+        try deleteRow(sql: "DELETE FROM equipment_rentals WHERE id = ?", id: id, failure: "Suppression de la location impossible.")
+    }
+
+    // Une affectation du personnel n'est supprimable que si aucun versement n'a été enregistré :
+    // les paiements et leur historique ne sont jamais effacés.
+    func deleteStaffAssignment(id: Int) throws {
+        let check = try prepare("""
+            SELECT paid_amount, (SELECT COUNT(*) FROM staff_payments WHERE event_staff_id = event_staff.id)
+            FROM event_staff WHERE id = ?
+            """)
+        sqlite3_bind_int(check, 1, Int32(id))
+        guard sqlite3_step(check) == SQLITE_ROW else {
+            sqlite3_finalize(check)
+            throw dbError("Affectation introuvable.")
+        }
+        let paid = sqlite3_column_double(check, 0)
+        let payments = sqlite3_column_int(check, 1)
+        sqlite3_finalize(check)
+        guard paid < 0.0001, payments == 0 else {
+            throw dbError("Des versements sont enregistrés pour ce membre du personnel : l'affectation ne peut pas être supprimée.")
+        }
+        try deleteRow(sql: "DELETE FROM event_staff WHERE id = ?", id: id, failure: "Suppression de l'affectation impossible.")
+    }
+
+    // Le nom enregistré sur les cachets déjà affectés reste celui de l'époque (historique inchangé).
+    func updateArtist(id: Int, name: String, role: String, phone: String, fee: Double) throws {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty else { throw dbError("Le nom de l'artiste est obligatoire.") }
+        guard fee.isFinite, fee >= 0 else { throw dbError("Le cachet habituel doit être positif ou nul.") }
+        let statement = try prepare("UPDATE artists SET name = ?, role = ?, phone = ?, cachet = ? WHERE id = ?")
+        defer { sqlite3_finalize(statement) }
+        bind(cleanedName, to: 1, in: statement)
+        bind(role, to: 2, in: statement)
+        bind(phone, to: 3, in: statement)
+        sqlite3_bind_double(statement, 4, fee)
+        sqlite3_bind_int(statement, 5, Int32(id))
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Modification de l'artiste impossible.") }
+    }
+
+    func updateClient(id: Int, name: String, phone: String, email: String, notes: String) throws {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty else { throw dbError("Le nom du client est obligatoire.") }
+        let statement = try prepare("UPDATE clients SET name = ?, phone = ?, email = ?, notes = ? WHERE id = ?")
+        defer { sqlite3_finalize(statement) }
+        bind(cleanedName, to: 1, in: statement)
+        bind(phone, to: 2, in: statement)
+        bind(email, to: 3, in: statement)
+        bind(notes, to: 4, in: statement)
+        sqlite3_bind_int(statement, 5, Int32(id))
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Modification du client impossible.") }
+    }
+
     private func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(statement, index, (value as NSString).utf8String, -1, transient)
@@ -1876,13 +2011,14 @@ struct MainView: View {
 struct DashboardView: View {
     let refreshToken: UUID
     private var counts: (artists: Int, clients: Int) { Database.shared.counts() }
+    private var upcomingCount: Int { (try? Database.shared.upcomingEventsCount()) ?? 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
                 MetricCard(title: "Artistes enregistrés", value: "\(counts.artists)", symbol: "person.3", tint: SSTheme.accent)
                 MetricCard(title: "Clients enregistrés", value: "\(counts.clients)", symbol: "person.2", tint: .blue)
-                MetricCard(title: "Prestations à venir", value: "0", symbol: "calendar", tint: .orange)
+                MetricCard(title: "Prestations à venir", value: "\(upcomingCount)", symbol: "calendar", tint: .orange)
             }
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -1927,8 +2063,7 @@ struct ArtistsView: View {
     let onChange: () -> Void
     @State private var rows: [Artist] = []
     @State private var showingAdd = false
-    @State private var selectedDateForNewEvent = ""
-    @State private var selectedEvent: MusicEvent?
+    @State private var editingArtist: Artist?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -1945,19 +2080,26 @@ struct ArtistsView: View {
                 ScrollView {
                     LazyVStack(spacing: 9) {
                         ForEach(rows) { artist in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(artist.name).font(.headline).foregroundColor(SSTheme.textPrimary)
-                                    Text([artist.role, artist.phone].filter { !$0.isEmpty }.joined(separator: " • "))
-                                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                            Button { editingArtist = artist } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(artist.name).font(.headline).foregroundColor(SSTheme.textPrimary)
+                                        Text([artist.role, artist.phone].filter { !$0.isEmpty }.joined(separator: " • "))
+                                            .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Text(String(format: "%.2f DT", artist.fee))
+                                        .font(.callout.monospacedDigit()).foregroundColor(SSTheme.textPrimary)
+                                    Image(systemName: "pencil")
+                                        .font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
                                 }
-                                Spacer()
-                                Text(String(format: "%.2f DT", artist.fee))
-                                    .font(.callout.monospacedDigit()).foregroundColor(SSTheme.textPrimary)
+                                .contentShape(Rectangle())
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .ssCard(padding: 0, radius: 11)
                             }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .ssCard(padding: 0, radius: 11)
+                            .buttonStyle(.plain)
+                            .help("Modifier la fiche de l'artiste")
                         }
                     }
                     .padding(2)
@@ -1976,22 +2118,45 @@ struct ArtistsView: View {
                 } catch { errorMessage = error.localizedDescription }
             }
         }
+        .sheet(item: $editingArtist) { artist in
+            ArtistForm(artist: artist) { name, role, phone, fee in
+                do {
+                    try Database.shared.updateArtist(id: artist.id, name: name, role: role, phone: phone, fee: fee)
+                    reload()
+                    onChange()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
     }
 
-    private func reload() { rows = (try? Database.shared.artists()) ?? [] }
+    private func reload() {
+        do {
+            rows = try Database.shared.artists()
+            errorMessage = nil
+        } catch {
+            // Une erreur de lecture est affichée : une liste vide laisserait croire que les données ont disparu.
+            errorMessage = "Lecture des artistes impossible : \(error.localizedDescription)"
+        }
+    }
 }
 
 struct ArtistForm: View {
+    var artist: Artist? = nil
     let save: (String, String, String, Double) -> Void
     @Environment(\.presentationMode) private var presentationMode
     @State private var name = ""
     @State private var role = ""
     @State private var phone = ""
     @State private var fee = ""
+    @State private var didLoad = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Nouvel artiste").font(.title2.bold())
+            Text(artist == nil ? "Nouvel artiste" : "Modifier l'artiste").font(.title2.bold())
+            if artist != nil {
+                Text("Les cachets déjà affectés aux prestations ne changent pas.")
+                    .font(.caption).foregroundColor(SSTheme.textSecondary)
+            }
             TextField("Nom complet *", text: $name)
             TextField("Rôle / instrument", text: $role)
             TextField("Téléphone", text: $phone)
@@ -2013,6 +2178,16 @@ struct ArtistForm: View {
         }
         .padding(24).frame(width: 420)
         .ssModalSurface()
+        .onAppear {
+            guard !didLoad else { return }
+            didLoad = true
+            if let artist = artist {
+                name = artist.name
+                role = artist.role
+                phone = artist.phone
+                fee = String(format: "%.2f", artist.fee)
+            }
+        }
     }
 }
 
@@ -2101,7 +2276,7 @@ struct ClientsView: View {
                 } catch { errorMessage = error.localizedDescription }
             }
         }
-        .sheet(item: $selectedClient) { client in
+        .sheet(item: $selectedClient, onDismiss: reload) { client in
             ClientDetailView(client: client).ssCompactModalSurface()
         }
     }
@@ -2114,10 +2289,11 @@ struct ClientsView: View {
 }
 
 struct ClientDetailView: View {
-    let client: Client
+    @State var client: Client
     @Environment(\.presentationMode) private var presentationMode
     @State private var events: [MusicEvent] = []
     @State private var errorMessage: String?
+    @State private var showingEdit = false
 
     private var activeEvents: [MusicEvent] { events.filter { $0.status != "cancelled" } }
     // Les acomptes restent comptabilisés comme sommes reçues, même si la prestation est annulée.
@@ -2144,6 +2320,7 @@ struct ClientDetailView: View {
                     Text("Fiche client").font(.subheadline).foregroundColor(.secondary)
                 }
                 Spacer()
+                Button("Modifier") { showingEdit = true }
                 Button("Fermer") { presentationMode.wrappedValue.dismiss() }
             }
 
@@ -2221,6 +2398,17 @@ struct ClientDetailView: View {
         .frame(minWidth: 680, idealWidth: 760, minHeight: 430,
                idealHeight: detailWindowHeight, maxHeight: 780)
         .onAppear { reload() }
+        .sheet(isPresented: $showingEdit) {
+            ClientForm(client: client) { name, phone, email, notes in
+                do {
+                    try Database.shared.updateClient(id: client.id, name: name, phone: phone, email: email, notes: notes)
+                    if let refreshed = try Database.shared.clients().first(where: { $0.id == client.id }) {
+                        client = refreshed
+                    }
+                    reload()
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
     }
 
     private func clientMetric(_ title: String, value: Double) -> some View {
@@ -2241,16 +2429,18 @@ struct ClientDetailView: View {
 }
 
 struct ClientForm: View {
+    var client: Client? = nil
     let save: (String, String, String, String) -> Void
     @Environment(\.presentationMode) private var presentationMode
     @State private var name = ""
     @State private var phone = ""
     @State private var email = ""
     @State private var notes = ""
+    @State private var didLoad = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Nouveau client").font(.title2.bold())
+            Text(client == nil ? "Nouveau client" : "Modifier le client").font(.title2.bold())
             TextField("Nom / raison sociale *", text: $name)
             TextField("Téléphone", text: $phone)
             TextField("Adresse e-mail", text: $email)
@@ -2266,6 +2456,16 @@ struct ClientForm: View {
         }
         .padding(24).frame(width: 420)
         .ssModalSurface()
+        .onAppear {
+            guard !didLoad else { return }
+            didLoad = true
+            if let client = client {
+                name = client.name
+                phone = client.phone
+                email = client.email
+                notes = client.notes
+            }
+        }
     }
 }
 
@@ -2712,7 +2912,14 @@ struct EventsView: View {
         }
     }
 
-    private func reload() { rows = (try? Database.shared.events()) ?? [] }
+    private func reload() {
+        do {
+            rows = try Database.shared.events()
+            errorMessage = nil
+        } catch {
+            errorMessage = "Lecture des prestations impossible : \(error.localizedDescription)"
+        }
+    }
 }
 
 struct EventDetailView: View {
@@ -3387,8 +3594,34 @@ struct EventChargesView: View {
     @State private var selectedFeeForEdit: EventArtistFee?
     @State private var selectedFeeForHistory: EventArtistFee?
     @State private var artistFees: [EventArtistFee] = []
+    @State private var staffLines: [EventStaffAssignment] = []
+    @State private var rentalLines: [EventRental] = []
+    @State private var pendingDeletion: ChargeDeletion?
     @State private var totals = (expenses: 0.0, staff: 0.0, rentals: 0.0, artists: 0.0)
     @State private var errorMessage: String?
+
+    // Ligne de charge dont la suppression attend confirmation.
+    private enum ChargeDeletion: Identifiable {
+        case expense(EventExpense)
+        case rental(EventRental)
+        case staff(EventStaffAssignment)
+
+        var id: String {
+            switch self {
+            case .expense(let item): return "expense-\(item.id)"
+            case .rental(let item): return "rental-\(item.id)"
+            case .staff(let item): return "staff-\(item.id)"
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .expense(let item): return "la dépense « \(item.description) »"
+            case .rental(let item): return "la location « \(item.equipment) » (\(item.supplier))"
+            case .staff(let item): return "l'affectation de \(item.name)"
+            }
+        }
+    }
 
     private var totalCosts: Double { totals.expenses + totals.staff + totals.rentals + totals.artists }
 
@@ -3421,6 +3654,7 @@ struct EventChargesView: View {
                                 }
                                 Spacer()
                                 Text(String(format: "%.2f DT", item.amount))
+                                deleteButton(.expense(item))
                             }
                         }
                     }
@@ -3450,6 +3684,55 @@ struct EventChargesView: View {
                                     .buttonStyle(.bordered)
                                 Button("Historique") { selectedFeeForHistory = item }
                                     .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+                Section("Personnel") {
+                    if staffLines.isEmpty {
+                        Text("Aucun membre du personnel affecté").foregroundColor(.secondary)
+                    } else {
+                        ForEach(staffLines) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.name).font(.headline)
+                                    Text([item.role, item.staffType == "permanent" ? "Permanent" : "Occasionnel"]
+                                            .filter { !$0.isEmpty }.joined(separator: " • "))
+                                        .font(.caption).foregroundColor(.secondary)
+                                    Text(String(format: "Convenu %.2f DT • Payé %.2f DT", item.agreedFee, item.paidAmount))
+                                        .font(.caption).foregroundColor(.secondary)
+                                    if item.overpayment > 0.009 {
+                                        Label(String(format: "Trop-perçu %.2f DT", item.overpayment),
+                                              systemImage: "exclamationmark.triangle.fill")
+                                            .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
+                                    }
+                                }
+                                Spacer()
+                                if item.paidAmount > 0.0001 {
+                                    Text("Versements dans Rémunérations")
+                                        .font(.caption).foregroundColor(SSTheme.textSecondary)
+                                } else {
+                                    deleteButton(.staff(item))
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Locations de matériel") {
+                    if rentalLines.isEmpty {
+                        Text("Aucune location enregistrée").foregroundColor(.secondary)
+                    } else {
+                        ForEach(rentalLines) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.equipment).font(.headline)
+                                    Text(item.supplier + String(format: " • location %.2f + livraison %.2f + installation %.2f DT",
+                                                item.rentalAmount, item.deliveryAmount, item.installationAmount))
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text(String(format: "%.2f DT", item.total))
+                                deleteButton(.rental(item))
                             }
                         }
                     }
@@ -3540,11 +3823,43 @@ struct EventChargesView: View {
         .sheet(item: $selectedFeeForHistory) { fee in
             ArtistFeeHistoryView(fee: fee).ssModalSurface()
         }
+        .alert(item: $pendingDeletion) { deletion in
+            Alert(title: Text("Supprimer cette ligne ?"),
+                  message: Text("Vous allez supprimer \(deletion.label). Cette suppression est définitive."),
+                  primaryButton: .destructive(Text("Supprimer")) { performDeletion(deletion) },
+                  secondaryButton: .cancel(Text("Annuler")))
+        }
+    }
+
+    private func deleteButton(_ deletion: ChargeDeletion) -> some View {
+        Button { pendingDeletion = deletion } label: {
+            Image(systemName: "trash").foregroundColor(SSTheme.danger)
+        }
+        .buttonStyle(.borderless)
+        .help("Supprimer cette ligne")
+    }
+
+    private func performDeletion(_ deletion: ChargeDeletion) {
+        do {
+            switch deletion {
+            case .expense(let item): try Database.shared.deleteExpense(id: item.id)
+            case .rental(let item): try Database.shared.deleteRental(id: item.id)
+            case .staff(let item): try Database.shared.deleteStaffAssignment(id: item.id)
+            }
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+        reload()
     }
 
     private func reload() {
-        expenses = (try? Database.shared.expenses(eventID: event.id)) ?? []
-        artistFees = (try? Database.shared.eventArtistFees(eventID: event.id)) ?? []
+        do {
+            expenses = try Database.shared.expenses(eventID: event.id)
+            artistFees = try Database.shared.eventArtistFees(eventID: event.id)
+            staffLines = try Database.shared.staffAssignments(eventID: event.id)
+            rentalLines = try Database.shared.rentals(eventID: event.id)
+        } catch {
+            errorMessage = "Lecture des charges impossible : \(error.localizedDescription)"
+        }
         totals = Database.shared.eventCostTotals(eventID: event.id)
     }
 }
