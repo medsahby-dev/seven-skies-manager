@@ -642,16 +642,38 @@ final class Database {
     private var db: OpaquePointer?
     private init() {}
 
+    /// Variable d'environnement permettant d'ouvrir une base de test.
+    /// Absente ou vide : l'emplacement habituel est utilisé, sans aucun changement.
+    static let testDatabaseEnvironmentKey = "SEVEN_SKIES_DB_PATH"
+
+    /// Chemin de la base ouverte (renseigné après initialize()).
+    private(set) var databasePath: String = ""
+    /// Vrai lorsque la base ouverte n'est pas la base habituelle (mode test).
+    private(set) var isUsingCustomDatabasePath = false
+
     func initialize() throws {
         let fm = FileManager.default
-        let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                 appropriateFor: nil, create: true)
-        let folder = support.appendingPathComponent("SevenSkiesManager", isDirectory: true)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent("seven-skies.sqlite")
+        let url: URL
+        let override = ProcessInfo.processInfo.environment[Self.testDatabaseEnvironmentKey]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !override.isEmpty {
+            // Mode test : base désignée explicitement, la base habituelle n'est pas ouverte.
+            url = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            isUsingCustomDatabasePath = true
+        } else {
+            let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true)
+            let folder = support.appendingPathComponent("SevenSkiesManager", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            url = folder.appendingPathComponent("seven-skies.sqlite")
+        }
+        databasePath = url.path
         guard sqlite3_open(url.path, &db) == SQLITE_OK else {
             throw dbError("Impossible d'ouvrir la base SQLite.")
         }
+        // Attente courte si le fichier est momentanément verrouillé, au lieu d'une erreur immédiate.
+        sqlite3_busy_timeout(db, 3000)
         let sql = """
         PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS artists (
@@ -1417,34 +1439,49 @@ final class Database {
 
     func addArtistFee(eventID: Int, artistID: Int, artistName: String,
                       defaultFee: Double, agreedFee: Double, paidAmount: Double) throws {
-        try validateArtistSchedule(eventID: eventID, artistID: artistID, artistName: artistName)
-        let statement = try prepare("""
-            INSERT INTO artist_fees(event_id, artist_id, artist_name, default_fee,
-                                    agreed_fee, payment_status, paid_amount)
-            VALUES(?,?,?,?,?,?,?)
-            """)
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int(statement, 1, Int32(eventID))
-        sqlite3_bind_int(statement, 2, Int32(artistID))
-        bind(artistName, to: 3, in: statement)
-        sqlite3_bind_double(statement, 4, defaultFee)
-        sqlite3_bind_double(statement, 5, agreedFee)
-        bind(paidAmount >= agreedFee ? "paid" : (paidAmount > 0 ? "partial" : "pending"), to: 6, in: statement)
-        sqlite3_bind_double(statement, 7, paidAmount)
-        guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw dbError("Affectation de l'artiste impossible.")
+        guard agreedFee.isFinite, agreedFee >= 0 else {
+            throw dbError("Le cachet convenu doit être un montant positif ou nul.")
         }
-        let feeID = Int(sqlite3_last_insert_rowid(db))
-        if paidAmount > 0 {
-            let payment = try prepare("INSERT INTO artist_payments(artist_fee_id, amount, note) VALUES(?,?,?)")
-            sqlite3_bind_int(payment, 1, Int32(feeID))
-            sqlite3_bind_double(payment, 2, paidAmount)
-            bind("Paiement initial à l'affectation", to: 3, in: payment)
-            let paymentResult = sqlite3_step(payment)
-            sqlite3_finalize(payment)
-            guard paymentResult == SQLITE_DONE else {
-                throw dbError("Historique du paiement initial impossible à enregistrer.")
+        guard paidAmount.isFinite, paidAmount >= 0 else {
+            throw dbError("Le montant déjà payé doit être un montant positif ou nul.")
+        }
+        try validateArtistSchedule(eventID: eventID, artistID: artistID, artistName: artistName)
+        // Transaction : le cachet et son paiement initial sont enregistrés ensemble ou pas du tout.
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let statement = try prepare("""
+                INSERT INTO artist_fees(event_id, artist_id, artist_name, default_fee,
+                                        agreed_fee, payment_status, paid_amount)
+                VALUES(?,?,?,?,?,?,?)
+                """)
+            sqlite3_bind_int(statement, 1, Int32(eventID))
+            sqlite3_bind_int(statement, 2, Int32(artistID))
+            bind(artistName, to: 3, in: statement)
+            sqlite3_bind_double(statement, 4, defaultFee)
+            sqlite3_bind_double(statement, 5, agreedFee)
+            bind(paidAmount >= agreedFee ? "paid" : (paidAmount > 0 ? "partial" : "pending"), to: 6, in: statement)
+            sqlite3_bind_double(statement, 7, paidAmount)
+            let insertResult = sqlite3_step(statement)
+            sqlite3_finalize(statement)
+            guard insertResult == SQLITE_DONE else {
+                throw dbError("Affectation de l'artiste impossible.")
             }
+            let feeID = Int(sqlite3_last_insert_rowid(db))
+            if paidAmount > 0 {
+                let payment = try prepare("INSERT INTO artist_payments(artist_fee_id, amount, note) VALUES(?,?,?)")
+                sqlite3_bind_int(payment, 1, Int32(feeID))
+                sqlite3_bind_double(payment, 2, paidAmount)
+                bind("Paiement initial à l'affectation", to: 3, in: payment)
+                let paymentResult = sqlite3_step(payment)
+                sqlite3_finalize(payment)
+                guard paymentResult == SQLITE_DONE else {
+                    throw dbError("Historique du paiement initial impossible à enregistrer.")
+                }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
         }
     }
 
@@ -1469,8 +1506,10 @@ final class Database {
         return result
     }
 
-    func updateArtistFeePayment(id: Int, paymentAmount: Double) throws {
-        guard paymentAmount > 0 else { throw dbError("Le montant du versement doit être supérieur à zéro.") }
+    func updateArtistFeePayment(id: Int, paymentAmount: Double, note: String = "Versement enregistré") throws {
+        guard paymentAmount.isFinite, paymentAmount > 0 else { throw dbError("Le montant du versement doit être supérieur à zéro.") }
+        let cleanedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let paymentNote = cleanedNote.isEmpty ? "Versement enregistré" : cleanedNote
         try execute("BEGIN IMMEDIATE TRANSACTION")
         do {
             let lookup = try prepare("SELECT paid_amount, agreed_fee FROM artist_fees WHERE id = ?")
@@ -1489,7 +1528,7 @@ final class Database {
             let payment = try prepare("INSERT INTO artist_payments(artist_fee_id, amount, note) VALUES(?,?,?)")
             sqlite3_bind_int(payment, 1, Int32(id))
             sqlite3_bind_double(payment, 2, paymentAmount)
-            bind("Versement enregistré", to: 3, in: payment)
+            bind(paymentNote, to: 3, in: payment)
             let paymentResult = sqlite3_step(payment)
             sqlite3_finalize(payment)
             guard paymentResult == SQLITE_DONE else { throw dbError("Enregistrement du versement impossible.") }
@@ -1510,34 +1549,50 @@ final class Database {
     }
 
     func updateArtistAgreedFee(id: Int, newFee: Double, note: String) throws {
-        let lookup = try prepare("SELECT agreed_fee, paid_amount FROM artist_fees WHERE id = ?")
-        defer { sqlite3_finalize(lookup) }
-        sqlite3_bind_int(lookup, 1, Int32(id))
-        guard sqlite3_step(lookup) == SQLITE_ROW else { throw dbError("Cachet introuvable.") }
-        let oldFee = sqlite3_column_double(lookup, 0)
-        let paid = sqlite3_column_double(lookup, 1)
         guard newFee.isFinite, newFee >= 0 else {
             throw dbError("Le nouveau cachet doit être positif ou nul.")
         }
         guard !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw dbError("Le motif de modification du cachet est obligatoire.")
         }
-        guard abs(newFee - oldFee) > 0.0001 else { return }
-        let history = try prepare("INSERT INTO artist_fee_changes(artist_fee_id, old_fee, new_fee, note) VALUES(?,?,?,?)")
-        sqlite3_bind_int(history, 1, Int32(id))
-        sqlite3_bind_double(history, 2, oldFee)
-        sqlite3_bind_double(history, 3, newFee)
-        bind(note, to: 4, in: history)
-        let historyResult = sqlite3_step(history)
-        sqlite3_finalize(history)
-        guard historyResult == SQLITE_DONE else { throw dbError("Historique du cachet impossible à enregistrer.") }
+        // Transaction : l'historique et le nouveau cachet sont enregistrés ensemble ou pas du tout.
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let lookup = try prepare("SELECT agreed_fee, paid_amount FROM artist_fees WHERE id = ?")
+            sqlite3_bind_int(lookup, 1, Int32(id))
+            guard sqlite3_step(lookup) == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                throw dbError("Cachet introuvable.")
+            }
+            let oldFee = sqlite3_column_double(lookup, 0)
+            let paid = sqlite3_column_double(lookup, 1)
+            sqlite3_finalize(lookup)
 
-        let update = try prepare("UPDATE artist_fees SET agreed_fee = ?, payment_status = ? WHERE id = ?")
-        defer { sqlite3_finalize(update) }
-        sqlite3_bind_double(update, 1, newFee)
-        bind(paid > newFee + 0.0001 ? "overpaid" : (paid >= newFee - 0.0001 ? "paid" : (paid > 0 ? "partial" : "pending")), to: 2, in: update)
-        sqlite3_bind_int(update, 3, Int32(id))
-        guard sqlite3_step(update) == SQLITE_DONE else { throw dbError("Modification du cachet impossible.") }
+            guard abs(newFee - oldFee) > 0.0001 else {
+                try execute("COMMIT")
+                return
+            }
+            let history = try prepare("INSERT INTO artist_fee_changes(artist_fee_id, old_fee, new_fee, note) VALUES(?,?,?,?)")
+            sqlite3_bind_int(history, 1, Int32(id))
+            sqlite3_bind_double(history, 2, oldFee)
+            sqlite3_bind_double(history, 3, newFee)
+            bind(note, to: 4, in: history)
+            let historyResult = sqlite3_step(history)
+            sqlite3_finalize(history)
+            guard historyResult == SQLITE_DONE else { throw dbError("Historique du cachet impossible à enregistrer.") }
+
+            let update = try prepare("UPDATE artist_fees SET agreed_fee = ?, payment_status = ? WHERE id = ?")
+            sqlite3_bind_double(update, 1, newFee)
+            bind(paid > newFee + 0.0001 ? "overpaid" : (paid >= newFee - 0.0001 ? "paid" : (paid > 0 ? "partial" : "pending")), to: 2, in: update)
+            sqlite3_bind_int(update, 3, Int32(id))
+            let updateResult = sqlite3_step(update)
+            sqlite3_finalize(update)
+            guard updateResult == SQLITE_DONE else { throw dbError("Modification du cachet impossible.") }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
     }
 
     func artistFeeHistory(id: Int) throws -> [ArtistFeeHistoryEntry] {
@@ -1690,7 +1745,21 @@ struct MainView: View {
                 }.buttonStyle(.plain)
             }
             Spacer()
-            Text("Version 0.9.0 • Local").font(.system(size: 10))
+            if Database.shared.isUsingCustomDatabasePath {
+                // Signal visible : on travaille sur une base de test, pas sur les données réelles.
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
+                    Text((Database.shared.databasePath as NSString).lastPathComponent)
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .help(Database.shared.databasePath)
+            }
+            Text("Version 0.9.1 • Local").font(.system(size: 10))
                 .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
         }
         .padding(.horizontal, 14).frame(width: 235).frame(maxHeight: .infinity, alignment: .top)
@@ -3665,7 +3734,7 @@ struct RemunerationView: View {
         .sheet(item: $selectedRecord, onDismiss: reload) { item in
             RemunerationPaymentForm(record: item) { amount, note in
                 if item.source == "artist" {
-                    try Database.shared.updateArtistFeePayment(id: item.sourceID, paymentAmount: amount)
+                    try Database.shared.updateArtistFeePayment(id: item.sourceID, paymentAmount: amount, note: note)
                 } else {
                     try Database.shared.updateStaffPayment(eventStaffID: item.sourceID, paymentAmount: amount, note: note)
                 }
