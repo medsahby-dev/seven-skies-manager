@@ -3125,6 +3125,8 @@ struct EventEditForm: View {
     @State private var status: String
     @State private var clients: [(id: Int, name: String)] = []
     @State private var errorMessage: String?
+    // Remboursements déjà enregistrés : le statut et l'acompte sont alors verrouillés (voir Database.updateEvent).
+    @State private var hasRefunds = false
 
     init(event: MusicEvent, save: @escaping (String, String, String, String, String, String, Int?, Double, Double, String) -> Void) {
         self.event = event
@@ -3186,8 +3188,17 @@ struct EventEditForm: View {
                         Text("Confirmée").tag("confirmed")
                         Text("Annulée").tag("cancelled")
                     }
+                    .disabled(hasRefunds)
                     TextField("Montant total (DT)", text: $total)
                     TextField("Acompte reçu (DT)", text: $deposit)
+                        .disabled(hasRefunds)
+                    if hasRefunds {
+                        Label("Un remboursement a été enregistré : la prestation reste annulée et l'acompte ne se modifie plus ici.",
+                              systemImage: "lock.fill")
+                            .font(.caption)
+                            .foregroundColor(SSTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -3236,6 +3247,7 @@ struct EventEditForm: View {
         .onAppear {
             clients = (try? Database.shared.clientChoices()) ?? []
             if event.clientID == nil { clientMode = "existing" }
+            hasRefunds = ((try? Database.shared.eventRefundTotal(eventID: event.id)) ?? 0) > 0.0001
         }
     }
 
