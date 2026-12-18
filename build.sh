@@ -84,7 +84,7 @@ BIN="$APP/Contents/MacOS/SevenSkiesManager"
 if [[ "$UNIVERSAL" == "1" ]]; then
   ARCHTMP="$(mktemp -d)"
   for arch in x86_64 arm64; do
-    echo "Compilation $arch…"
+    echo "Compilation ${arch}..."
     swiftc "${SWIFT_FLAGS[@]}" -target "$arch-apple-macosx12.0" "$SOURCE" -o "$ARCHTMP/SevenSkiesManager-$arch"
   done
   lipo -create "$ARCHTMP/SevenSkiesManager-x86_64" "$ARCHTMP/SevenSkiesManager-arm64" -output "$BIN"
