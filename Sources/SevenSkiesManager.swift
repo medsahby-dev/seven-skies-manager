@@ -1891,6 +1891,7 @@ struct MainView: View {
                     case .agenda: AgendaView()
                     case .finances: FinanceView()
                     case .remunerations: RemunerationView()
+                    case .settings: SettingsView()
                     default: PlaceholderView(title: selection.rawValue)
                     }
                 }
@@ -1961,14 +1962,14 @@ struct MainView: View {
             .frame(maxHeight: .infinity)
             if Database.shared.isUsingCustomDatabasePath {
                 // Base de test signalée sur la ligne de version : aucune hauteur ajoutée à la barre latérale.
-                Label("Version 0.9.1 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
+                Label("Version 0.9.2 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
                     .lineLimit(1)
                     .padding(.bottom, 12)
                     .help("Base ouverte : \(Database.shared.databasePath)")
             } else {
-                Text("Version 0.9.1 • Local").font(.system(size: 10))
+                Text("Version 0.9.2 • Local").font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
             }
         }
@@ -2927,42 +2928,12 @@ struct EventDetailView: View {
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = "Contrat-SevenSkies-\(event.id).pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let client = event.clientName.isEmpty ? "Non renseigné" : event.clientName
-        let text = """
-        SEVEN SKIES BAND
-        CONTRAT / BON DE RÉSERVATION
-
-        Référence : SS-\(event.id)
-        Type de prestation : \(event.title)
-        Date : \(event.eventDate)
-        Horaires : \(event.startTime) – \(event.endTime)
-        Lieu : \(event.venue)
-        Adresse : \(event.venueAddress)
-
-        CLIENT
-        \(client)
-
-        CONDITIONS FINANCIÈRES
-        Montant total : \(String(format: "%.2f DT", event.totalAmount))
-        Acompte reçu : \(String(format: "%.2f DT", event.deposit))
-        Solde restant : \(String(format: "%.2f DT", event.balance))
-
-        Statut : \(event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente")
-
-        Les parties reconnaissent les informations ci-dessus comme base de réservation.
-
-        Signature du client :                         Signature Seven Skies :
-
-
-        Date : ____ / ____ / ______
-        """
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 595, height: 842))
-        view.string = text
-        view.font = NSFont(name: "Helvetica", size: 12)
-        view.textContainerInset = NSSize(width: 38, height: 38)
-        let pdf = view.dataWithPDF(inside: view.bounds)
-        do { try pdf.write(to: url) }
-        catch { errorMessage = "Export PDF impossible : \(error.localizedDescription)" }
+        let text = ContractDocument.text(for: event,
+                                         bandName: ContractSettings.bandName,
+                                         terms: ContractSettings.terms)
+        if !ContractDocument.writePDF(text: text, to: url) {
+            errorMessage = "Export PDF impossible : le fichier n'a pas pu être créé."
+        }
     }
 }
 
@@ -4734,6 +4705,238 @@ struct FinanceMetric: View {
         .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
         .padding(14).background(SSTheme.surface).clipShape(RoundedRectangle(cornerRadius: 13)).overlay(RoundedRectangle(cornerRadius: 13).stroke(SSTheme.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 13))
+    }
+}
+
+// MARK: - Paramètres du contrat (préférences de l'utilisateur, hors base de données)
+
+enum ContractSettings {
+    static let bandNameKey = "ssm.contractBandName"
+    static let termsKey = "ssm.contractTerms"
+    static let defaultBandName = "SEVEN SKIES BAND"
+    static let defaultTerms = "Les parties reconnaissent les informations ci-dessus comme base de réservation."
+
+    static var bandName: String {
+        let value = (UserDefaults.standard.string(forKey: bandNameKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? defaultBandName : value
+    }
+
+    static var terms: String {
+        let value = (UserDefaults.standard.string(forKey: termsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? defaultTerms : value
+    }
+}
+
+// MARK: - Contrat / bon de réservation PDF
+
+enum ContractDocument {
+    static func text(for event: MusicEvent, bandName: String, terms: String) -> String {
+        let client = event.clientName.isEmpty ? "Non renseigné" : event.clientName
+        let status = event.status == "confirmed" ? "Confirmée" : event.status == "cancelled" ? "Annulée" : "En attente"
+        return """
+        \(bandName)
+        CONTRAT / BON DE RÉSERVATION
+
+        Référence : SS-\(event.id)
+        Type de prestation : \(event.title)
+        Date : \(event.eventDate)
+        Horaires : \(event.startTime) – \(event.endTime)
+        Lieu : \(event.venue)
+        Adresse : \(event.venueAddress)
+
+        CLIENT
+        \(client)
+
+        CONDITIONS FINANCIÈRES
+        Montant total : \(String(format: "%.2f DT", event.totalAmount))
+        Acompte reçu : \(String(format: "%.2f DT", event.deposit))
+        Solde restant : \(String(format: "%.2f DT", event.balance))
+
+        Statut : \(status)
+
+        \(terms)
+
+        Signature du client :                         Signature \(bandName) :
+
+
+        Date : ____ / ____ / ______
+        """
+    }
+
+    /// Écrit un PDF A4 paginé : un texte long continue sur les pages suivantes au lieu d'être coupé.
+    @discardableResult
+    static func writePDF(text: String, to url: URL) -> Bool {
+        let paper = NSSize(width: 595.28, height: 841.89)
+        let margin: CGFloat = 48
+        let printInfo = NSPrintInfo(dictionary: [.jobSavingURL: url])
+        printInfo.jobDisposition = .save
+        printInfo.paperSize = paper
+        printInfo.topMargin = margin
+        printInfo.bottomMargin = margin
+        printInfo.leftMargin = margin
+        printInfo.rightMargin = margin
+        printInfo.horizontalPagination = .fit
+        printInfo.verticalPagination = .automatic
+        printInfo.isHorizontallyCentered = false
+        printInfo.isVerticallyCentered = false
+
+        let width = paper.width - 2 * margin
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: paper.height - 2 * margin))
+        view.isEditable = false
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        view.font = NSFont(name: "Helvetica", size: 12) ?? NSFont.systemFont(ofSize: 12)
+        view.string = text
+        if let container = view.textContainer, let layout = view.layoutManager {
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            view.setFrameSize(NSSize(width: width, height: max(used.height + 4, paper.height - 2 * margin)))
+        }
+
+        let operation = NSPrintOperation(view: view, printInfo: printInfo)
+        operation.showsPrintPanel = false
+        operation.showsProgressPanel = false
+        let succeeded = operation.run()
+        return succeeded && FileManager.default.fileExists(atPath: url.path)
+    }
+}
+
+// MARK: - Paramètres
+
+struct SettingsView: View {
+    @AppStorage(ContractSettings.bandNameKey) private var bandName = ContractSettings.defaultBandName
+    @AppStorage(ContractSettings.termsKey) private var terms = ContractSettings.defaultTerms
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
+
+    private let database = Database.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Paramètres").font(.title2.bold())
+                    Text("Contrat, sauvegardes et informations sur l'application")
+                        .foregroundColor(SSTheme.textSecondary)
+                }
+
+                contractCard
+                dataCard
+                aboutCard
+            }
+            .padding(2)
+        }
+        .background(SSTheme.background)
+    }
+
+    private var contractCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Contrat et documents", systemImage: "doc.text").font(.headline)
+            Text("Ces informations apparaissent sur le contrat PDF exporté depuis une prestation.")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            Text("Nom de la troupe").font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
+            TextField("Nom affiché en tête du contrat", text: $bandName)
+            Text("Mentions et conditions du contrat").font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
+            TextEditor(text: $terms)
+                .font(.system(size: 13))
+                .frame(minHeight: 90)
+                .padding(6)
+                .background(SSTheme.input)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(SSTheme.border, lineWidth: 1))
+                .cornerRadius(8)
+            HStack {
+                Spacer()
+                Button("Rétablir les valeurs par défaut") {
+                    bandName = ContractSettings.defaultBandName
+                    terms = ContractSettings.defaultTerms
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 18, radius: 14)
+    }
+
+    private var dataCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Données et sauvegardes", systemImage: "externaldrive").font(.headline)
+            if database.isUsingCustomDatabasePath {
+                Label("Base de test active (variable SEVEN_SKIES_DB_PATH)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
+            }
+            Text("Base ouverte").font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
+            Text(database.databasePath)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Une copie automatique est faite au premier lancement de chaque journée, avant toute mise à jour de la base. Les \(Database.automaticBackupRetention) dernières sont conservées dans le dossier « \(Database.backupFolderName) ».")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button { saveBackup() } label: {
+                    Label("Sauvegarder la base maintenant…", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                Button { openBackupFolder() } label: {
+                    Label("Ouvrir le dossier des sauvegardes", systemImage: "folder")
+                }
+            }
+            if let statusMessage = statusMessage {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundColor(statusIsError ? SSTheme.danger : SSTheme.success)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 18, radius: 14)
+    }
+
+    private var aboutCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("À propos", systemImage: "info.circle").font(.headline)
+            Text("Seven Skies Manager — Version 0.9.2")
+            Text("Application locale : les données restent sur ce Mac.")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            Text("Développé par Mohamed Sahby Mouakhar")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+            Text("© 2026 Mohamed Sahby Mouakhar. Tous droits réservés.")
+                .font(.caption).foregroundColor(SSTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 18, radius: 14)
+    }
+
+    private func saveBackup() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "sqlite") ?? .data]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HHmm"
+        panel.nameFieldStringValue = "Sauvegarde-SevenSkies-\(formatter.string(from: Date())).sqlite"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try database.backupDatabase(to: url)
+            statusIsError = false
+            statusMessage = "Sauvegarde enregistrée : \(url.path)"
+        } catch {
+            statusIsError = true
+            statusMessage = "Sauvegarde impossible : \(error.localizedDescription)"
+        }
+    }
+
+    private func openBackupFolder() {
+        let folder = database.backupFolderURL
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        } catch {
+            statusIsError = true
+            statusMessage = "Dossier inaccessible : \(error.localizedDescription)"
+        }
     }
 }
 
