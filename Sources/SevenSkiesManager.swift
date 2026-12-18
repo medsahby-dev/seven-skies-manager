@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import SQLite3
+import UniformTypeIdentifiers
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -2802,7 +2803,7 @@ struct EventDetailView: View {
 
     private func exportContract() {
         let panel = NSSavePanel()
-        panel.allowedFileTypes = ["pdf"]
+        panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = "Contrat-SevenSkies-\(event.id).pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let client = event.clientName.isEmpty ? "Non renseigné" : event.clientName

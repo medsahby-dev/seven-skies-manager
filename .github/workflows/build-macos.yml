@@ -14,10 +14,9 @@ jobs:
           - runner: macos-15-intel
             label: Mac Intel (natif x86_64)
             run_tests: true
-          - runner: macos-14
-            label: Mac Apple Silicon (compilation x86_64 croisée)
-            run_tests: false
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -67,3 +66,21 @@ jobs:
           name: resultats-${{ matrix.runner }}
           path: ci-output/
           if-no-files-found: warn
+
+      # Les fichiers de résultats sont aussi déposés sur une branche du dépôt (lisible sans télécharger d'archive).
+      - name: Publier captures et journaux sur une branche de résultats
+        if: always() && matrix.run_tests && github.event_name == 'push' && !startsWith(github.ref_name, 'resultats-ci')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DEST="$(mktemp -d)"
+          cp ci-output/*.png ci-output/*.log ci-output/*.sql "$DEST"/ 2>/dev/null || true
+          cp build.log "$DEST"/ 2>/dev/null || true
+          cd "$DEST"
+          echo "Source : branche ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}" > LISEZMOI.txt
+          git init -q -b resultats
+          git config user.name "CI Seven Skies"
+          git config user.email "ci@localhost"
+          git add -A
+          git commit -qm "Résultats CI ${GITHUB_REF_NAME} ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "resultats:resultats-ci-${GITHUB_REF_NAME}"
