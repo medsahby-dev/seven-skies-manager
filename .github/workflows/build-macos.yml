@@ -1,0 +1,69 @@
+name: Compilation macOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            label: Mac Intel (natif x86_64)
+            run_tests: true
+          - runner: macos-14
+            label: Mac Apple Silicon (compilation x86_64 croisée)
+            run_tests: false
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Environnement
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swiftc --version
+
+      - name: Compilation avec build.sh
+        run: |
+          chmod +x build.sh
+          ./build.sh 2>&1 | tee build.log
+          echo "Avertissements du compilateur : $(grep -c 'warning:' build.log || true)"
+
+      - name: Vérification du binaire (Intel, macOS 12 minimum)
+        run: |
+          BIN="build/Seven Skies Manager.app/Contents/MacOS/SevenSkiesManager"
+          file "$BIN"
+          lipo -archs "$BIN"
+          lipo -archs "$BIN" | grep -qw x86_64
+          otool -l "$BIN" | grep -A4 LC_BUILD_VERSION | tee minos.txt
+          grep -q "minos 12.0" minos.txt
+          plutil -p "build/Seven Skies Manager.app/Contents/Info.plist"
+
+      - name: Lancement et migrations sur bases de démonstration
+        if: matrix.run_tests && hashFiles('ci/smoke_test.sh') != ''
+        run: bash ci/smoke_test.sh
+
+      - name: Tests de non-régression de la couche données
+        if: matrix.run_tests && hashFiles('ci/RegressionTests.swift') != ''
+        run: mkdir -p ci-output && bash ci/run_regression_tests.sh 2>&1 | tee ci-output/tests-regression.log
+
+      - name: Préparer les fichiers à télécharger
+        if: always()
+        run: |
+          mkdir -p ci-output
+          cp build.log ci-output/ 2>/dev/null || true
+          if [ -d "build/Seven Skies Manager.app" ]; then
+            ditto -c -k --keepParent "build/Seven Skies Manager.app" "ci-output/Seven-Skies-Manager-${{ matrix.runner }}.zip"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultats-${{ matrix.runner }}
+          path: ci-output/
+          if-no-files-found: warn
