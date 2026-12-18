@@ -619,7 +619,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .artists: return "person.3"
         case .music: return "music.note.list"
         case .finances: return "chart.bar"
-        case .remunerations: return "wallet"
+        case .remunerations: return "banknote" // "wallet" n'existe pas dans SF Symbols : l'icône était vide
         case .documents: return "doc.text"
         case .settings: return "gearshape"
         }
@@ -1836,21 +1836,17 @@ struct MainView: View {
             }
             Spacer()
             if Database.shared.isUsingCustomDatabasePath {
-                // Signal visible : on travaille sur une base de test, pas sur les données réelles.
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
-                    Text((Database.shared.databasePath as NSString).lastPathComponent)
-                        .font(.system(size: 9))
-                        .foregroundColor(.white.opacity(0.7))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .help(Database.shared.databasePath)
+                // Base de test signalée sur la ligne de version : aucune hauteur ajoutée à la barre latérale.
+                Label("Version 0.9.1 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
+                    .lineLimit(1)
+                    .padding(.bottom, 12)
+                    .help("Base ouverte : \(Database.shared.databasePath)")
+            } else {
+                Text("Version 0.9.1 • Local").font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
             }
-            Text("Version 0.9.1 • Local").font(.system(size: 10))
-                .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
         }
         .padding(.horizontal, 14).frame(width: 235).frame(maxHeight: .infinity, alignment: .top)
         .background(SSTheme.sidebar).foregroundColor(SSTheme.textPrimary)
