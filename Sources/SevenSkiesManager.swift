@@ -293,6 +293,54 @@ private func normalizedClockTime(_ raw: String) -> String? {
     return String(format: "%02d:%02d", hour, minute)
 }
 
+// Convertit une saisie de montant : "1250", "1250,5", "1 250.500".
+// Champ vide -> 0 (si autorisé). Saisie invalide ou négative -> nil, au lieu d'un 0 silencieux.
+private func parsedAmount(_ raw: String, allowEmpty: Bool = true) -> Double? {
+    let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: " ", with: "")
+        .replacingOccurrences(of: "\u{00A0}", with: "")
+        .replacingOccurrences(of: "\u{202F}", with: "")
+        .replacingOccurrences(of: ",", with: ".")
+    if cleaned.isEmpty { return allowEmpty ? 0 : nil }
+    guard let value = Double(cleaned), value.isFinite, value >= 0 else { return nil }
+    return value
+}
+
+// Vérifie une date au format AAAA-MM-JJ réellement existante (refuse 2026-02-30, 26-1-5…).
+private func isValidISODate(_ raw: String) -> Bool {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard value.count == 10 else { return false }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone.current
+    formatter.dateFormat = "yyyy-MM-dd"
+    formatter.isLenient = false
+    guard let date = formatter.date(from: value) else { return false }
+    return formatter.string(from: date) == value
+}
+
+// Contrôles communs à la création et à la modification d'une prestation.
+// Retourne un message d'erreur lisible, ou nil si la saisie est correcte.
+private func eventInputError(date: String, start: String, end: String,
+                             total: String, deposit: String) -> String? {
+    if !isValidISODate(date) {
+        return "Date invalide. Utilisez le format AAAA-MM-JJ, par exemple 2027-06-14."
+    }
+    if normalizedClockTime(start) == nil || normalizedClockTime(end) == nil {
+        return "Horaire invalide. Exemples acceptés : 21, 2130, 930 ou 21:30."
+    }
+    guard let totalValue = parsedAmount(total) else {
+        return "Montant total invalide. Saisissez un nombre positif, par exemple 2500 ou 2500,500."
+    }
+    guard let depositValue = parsedAmount(deposit) else {
+        return "Acompte invalide. Saisissez un nombre positif, par exemple 500."
+    }
+    if totalValue > 0 && depositValue > totalValue + 0.0001 {
+        return "L'acompte ne peut pas dépasser le montant total."
+    }
+    return nil
+}
+
 
 @main
 struct SevenSkiesManagerApp: App {
@@ -1890,13 +1938,19 @@ struct ArtistForm: View {
             TextField("Rôle / instrument", text: $role)
             TextField("Téléphone", text: $phone)
             TextField("Cachet habituel (DT)", text: $fee)
+            if parsedAmount(fee) == nil {
+                Text("Cachet invalide : saisissez un nombre positif, par exemple 300 ou 300,500.")
+                    .font(.caption).foregroundColor(SSTheme.danger)
+            }
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    save(name.trimmingCharacters(in: .whitespacesAndNewlines), role, phone, Double(fee.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    guard let feeValue = parsedAmount(fee) else { return }
+                    save(name.trimmingCharacters(in: .whitespacesAndNewlines), role, phone, feeValue)
                     presentationMode.wrappedValue.dismiss()
-                }.buttonStyle(.borderedProminent).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parsedAmount(fee) == nil)
             }
         }
         .padding(24).frame(width: 420)
@@ -2757,15 +2811,24 @@ struct ClockTimeField: View {
     @Binding var value: String
     @State private var showingClock = false
 
+    // Horaire vide : affiché « Non défini » ; horaire illisible (ancienne saisie) : signalé, jamais remplacé en silence.
+    private var displayedTime: (text: String, isSet: Bool) {
+        guard let normalized = normalizedClockTime(value) else { return ("Horaire invalide", false) }
+        return normalized.isEmpty ? ("Non défini", false) : (normalized, true)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption).foregroundColor(.secondary)
             Button { showingClock = true } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
-                    Text(normalizedClockTime(value) ?? "20:00")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    Text(displayedTime.text)
+                        .font(.system(size: displayedTime.isSet ? 18 : 14,
+                                      weight: displayedTime.isSet ? .semibold : .regular,
+                                      design: .rounded))
                         .monospacedDigit()
+                        .foregroundColor(displayedTime.isSet ? SSTheme.textPrimary : SSTheme.textSecondary)
                     Image(systemName: "chevron.down").font(.caption)
                 }
                 .frame(maxWidth: .infinity, minHeight: 42)
@@ -3058,6 +3121,19 @@ struct EventEditForm: View {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
+                    // Mêmes contrôles qu'à la création : date réelle, horaires lisibles, montants valides.
+                    if let problem = eventInputError(date: date, start: start, end: end,
+                                                     total: total, deposit: deposit) {
+                        errorMessage = problem
+                        return
+                    }
+                    guard let normalizedStart = normalizedClockTime(start),
+                          let normalizedEnd = normalizedClockTime(end),
+                          let totalValue = parsedAmount(total),
+                          let depositValue = parsedAmount(deposit) else {
+                        errorMessage = "Vérifiez les horaires et les montants saisis."
+                        return
+                    }
                     do {
                         let selectedClientID: Int?
                         if clientMode == "new" {
@@ -3065,10 +3141,11 @@ struct EventEditForm: View {
                         } else {
                             selectedClientID = clientID >= 0 ? clientID : nil
                         }
-                        save(title.trimmingCharacters(in: .whitespacesAndNewlines), date, venue, start, end, address,
+                        save(title.trimmingCharacters(in: .whitespacesAndNewlines),
+                             date.trimmingCharacters(in: .whitespacesAndNewlines),
+                             venue, normalizedStart, normalizedEnd, address,
                              selectedClientID,
-                             Double(total.replacingOccurrences(of: ",", with: ".")) ?? 0,
-                             Double(deposit.replacingOccurrences(of: ",", with: ".")) ?? 0, status)
+                             totalValue, depositValue, status)
                         presentationMode.wrappedValue.dismiss()
                     } catch { errorMessage = error.localizedDescription }
                 }
@@ -3205,9 +3282,16 @@ struct EventForm: View {
     }
 
     private func saveEvent() {
+        if let problem = eventInputError(date: date, start: startTime, end: endTime,
+                                         total: total, deposit: deposit) {
+            errorMessage = problem
+            return
+        }
         guard let normalizedStart = normalizedClockTime(startTime),
-              let normalizedEnd = normalizedClockTime(endTime) else {
-            errorMessage = "Horaire invalide. Exemples acceptés : 21, 2130, 930 ou 21:30."
+              let normalizedEnd = normalizedClockTime(endTime),
+              let totalValue = parsedAmount(total),
+              let depositValue = parsedAmount(deposit) else {
+            errorMessage = "Vérifiez les horaires et les montants saisis."
             return
         }
         do {
@@ -3219,10 +3303,11 @@ struct EventForm: View {
                 resolvedClientID = clientID >= 0 ? clientID : nil
             }
             save(title.trimmingCharacters(in: .whitespacesAndNewlines),
-                 date, venue, normalizedStart, normalizedEnd, venueAddress,
+                 date.trimmingCharacters(in: .whitespacesAndNewlines),
+                 venue, normalizedStart, normalizedEnd, venueAddress,
                  resolvedClientID,
-                 Double(total.replacingOccurrences(of: ",", with: ".")) ?? 0,
-                 Double(deposit.replacingOccurrences(of: ",", with: ".")) ?? 0,
+                 totalValue,
+                 depositValue,
                  status)
             presentationMode.wrappedValue.dismiss()
         } catch {
@@ -3592,9 +3677,10 @@ struct ExpenseForm: View {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    save(category, description, supplier, Double(amount.replacingOccurrences(of: ",", with: ".")) ?? 0, status)
+                    guard let value = parsedAmount(amount, allowEmpty: false), value > 0 else { return }
+                    save(category, description, supplier, value, status)
                     presentationMode.wrappedValue.dismiss()
-                }.disabled(description.trimmingCharacters(in: .whitespaces).isEmpty || (Double(amount.replacingOccurrences(of: ",", with: ".")) ?? 0) <= 0)
+                }.disabled(description.trimmingCharacters(in: .whitespaces).isEmpty || (parsedAmount(amount, allowEmpty: false) ?? 0) <= 0)
             }
         }.padding(24).frame(width: 420)
         .ssModalSurface()
@@ -3618,13 +3704,18 @@ struct StaffExpenseForm: View {
                 Text("Occasionnel").tag("occasional")
             }
             TextField("Rémunération (DT)", text: $fee)
+            if parsedAmount(fee) == nil {
+                Text("Rémunération invalide : saisissez un nombre positif.")
+                    .font(.caption).foregroundColor(SSTheme.danger)
+            }
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    save(name, role, type, Double(fee.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    guard let feeValue = parsedAmount(fee) else { return }
+                    save(name, role, type, feeValue)
                     presentationMode.wrappedValue.dismiss()
-                }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || parsedAmount(fee) == nil)
             }
         }.padding(24).frame(width: 420)
         .ssModalSurface()
@@ -3640,7 +3731,11 @@ struct RentalForm: View {
     @State private var delivery = "0"
     @State private var installation = "0"
     private func number(_ value: String) -> Double {
-        Double(value.replacingOccurrences(of: ",", with: ".")) ?? 0
+        parsedAmount(value) ?? 0
+    }
+    // Une saisie illisible n'est plus convertie en 0 en silence : l'enregistrement est bloqué.
+    private var hasInvalidAmount: Bool {
+        parsedAmount(rental) == nil || parsedAmount(delivery) == nil || parsedAmount(installation) == nil
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3652,13 +3747,18 @@ struct RentalForm: View {
             TextField("Installation (DT)", text: $installation)
             Text("Total location : \(String(format: "%.2f DT", number(rental) + number(delivery) + number(installation)))")
                 .font(.headline).foregroundColor(.teal)
+            if hasInvalidAmount {
+                Text("Un des montants est invalide : saisissez des nombres positifs.")
+                    .font(.caption).foregroundColor(SSTheme.danger)
+            }
             HStack {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
+                    guard !hasInvalidAmount else { return }
                     save(supplier, equipment, number(rental), number(delivery), number(installation))
                     presentationMode.wrappedValue.dismiss()
-                }.disabled(supplier.trimmingCharacters(in: .whitespaces).isEmpty || number(rental) <= 0)
+                }.disabled(supplier.trimmingCharacters(in: .whitespaces).isEmpty || number(rental) <= 0 || hasInvalidAmount)
             }
         }.padding(24).frame(width: 440)
         .ssModalSurface()
