@@ -1823,18 +1823,24 @@ struct MainView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 18)
             Divider().overlay(Color.white.opacity(0.15))
-            ForEach(AppSection.allCases) { item in
-                Button { selection = item } label: {
-                    Label(item.rawValue, systemImage: item.symbol)
-                        .font(.system(size: 13, weight: selection == item ? .semibold : .regular))
-                        .foregroundColor(selection == item ? .white : Color.white.opacity(0.78))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                        .background(selection == item ? teal : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                }.buttonStyle(.plain)
+            // La liste des menus défile si la fenêtre est trop basse : le logo, le titre de la page
+            // et la ligne de version restent toujours visibles (fenêtre minimale 1000 × 650).
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(AppSection.allCases) { item in
+                        Button { selection = item } label: {
+                            Label(item.rawValue, systemImage: item.symbol)
+                                .font(.system(size: 13, weight: selection == item ? .semibold : .regular))
+                                .foregroundColor(selection == item ? .white : Color.white.opacity(0.78))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12).padding(.vertical, 10)
+                                .background(selection == item ? teal : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
-            Spacer()
+            .frame(maxHeight: .infinity)
             if Database.shared.isUsingCustomDatabasePath {
                 // Base de test signalée sur la ligne de version : aucune hauteur ajoutée à la barre latérale.
                 Label("Version 0.9.1 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
