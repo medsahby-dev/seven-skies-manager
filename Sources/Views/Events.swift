@@ -109,6 +109,7 @@ struct EventDetailView: View {
     @State private var showingCancelConfirmation = false
     @State private var showingCharges = false
     @State private var showingSetlist = false
+    @State private var showingPayments = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -147,6 +148,8 @@ struct EventDetailView: View {
                 .buttonStyle(.bordered)
                 Button("Programme musical") { showingSetlist = true }
                     .buttonStyle(.bordered)
+                Button("Encaissements") { showingPayments = true }
+                    .buttonStyle(.bordered)
                 Spacer()
                 if event.status != "cancelled" {
                     Button("Annuler la prestation") { showingCancelConfirmation = true }
@@ -178,6 +181,13 @@ struct EventDetailView: View {
         }
         .sheet(isPresented: $showingSetlist) {
             SetlistView(event: event)
+        }
+        .sheet(isPresented: $showingPayments, onDismiss: {
+            // Les encaissements modifient l'acompte reçu : la fiche et la liste sont rafraîchies.
+            if let refreshed = try? Database.shared.events().first(where: { $0.id == event.id }) { event = refreshed }
+            onUpdated()
+        }) {
+            ClientPaymentsView(event: event)
         }
         .confirmationDialog("Annuler cette prestation ?", isPresented: $showingCancelConfirmation, titleVisibility: .visible) {
             Button("Confirmer l'annulation", role: .destructive) {
@@ -243,6 +253,8 @@ struct EventEditForm: View {
     @State private var errorMessage: String?
     // Remboursements déjà enregistrés : le statut et l'acompte sont alors verrouillés (voir Database.updateEvent).
     @State private var hasRefunds = false
+    // Encaissements ou échéances enregistrés : l'acompte se gère alors depuis « Encaissements ».
+    @State private var hasSchedule = false
 
     init(event: MusicEvent, save: @escaping (String, String, String, String, String, String, Int?, Double, Double, String) -> Void) {
         self.event = event
@@ -307,7 +319,14 @@ struct EventEditForm: View {
                     .disabled(hasRefunds)
                     TextField("Montant total (DT)", text: $total)
                     TextField("Acompte reçu (DT)", text: $deposit)
-                        .disabled(hasRefunds)
+                        .disabled(hasRefunds || hasSchedule)
+                    if hasSchedule && !hasRefunds {
+                        Label("L'acompte est géré par l'échéancier : utilisez « Encaissements » depuis la fiche de la prestation.",
+                              systemImage: "lock.fill")
+                            .font(.caption)
+                            .foregroundColor(SSTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if hasRefunds {
                         Label("Un remboursement a été enregistré : la prestation reste annulée et l'acompte ne se modifie plus ici.",
                               systemImage: "lock.fill")
@@ -326,15 +345,18 @@ struct EventEditForm: View {
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
                     // Mêmes contrôles qu'à la création : date réelle, horaires lisibles, montants valides.
+                    // Acompte verrouillé (échéancier ou remboursement) : il n'est pas comparé au total, il peut
+                    // légitimement le dépasser (trop-perçu confirmé dans Encaissements).
+                    let depositLocked = hasSchedule || hasRefunds
                     if let problem = eventInputError(date: date, start: start, end: end,
-                                                     total: total, deposit: deposit) {
+                                                     total: total, deposit: depositLocked ? "0" : deposit) {
                         errorMessage = problem
                         return
                     }
                     guard let normalizedStart = normalizedClockTime(start),
                           let normalizedEnd = normalizedClockTime(end),
                           let totalValue = parsedAmount(total),
-                          let depositValue = parsedAmount(deposit) else {
+                          let depositValue = depositLocked ? Optional(event.deposit) : parsedAmount(deposit) else {
                         errorMessage = "Vérifiez les horaires et les montants saisis."
                         return
                     }
@@ -364,6 +386,7 @@ struct EventEditForm: View {
             clients = (try? Database.shared.clientChoices()) ?? []
             if event.clientID == nil { clientMode = "existing" }
             hasRefunds = ((try? Database.shared.eventRefundTotal(eventID: event.id)) ?? 0) > 0.0001
+            hasSchedule = (try? Database.shared.hasClientSchedule(eventID: event.id)) ?? false
         }
     }
 

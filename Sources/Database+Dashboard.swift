@@ -137,6 +137,22 @@ extension Database {
                                              message: "\(label(event)) : aucun acompte reçu", eventID: event.id))
             }
         }
+        // Échéancier client : échéances non couvertes en retard ou à moins de 7 jours.
+        for (index, item) in try installmentAlerts(today: today, withinDays: 7).enumerated() {
+            let who = item.clientName.isEmpty ? "« \(item.eventTitle) »" : "\(item.clientName) (« \(item.eventTitle) »)"
+            let amount = String(format: "%.3f DT", item.remaining)
+            let message: String
+            if item.daysUntil < 0 {
+                message = "Échéance en retard : \(who) — \(amount)"
+            } else if item.daysUntil == 0 {
+                message = "Échéance aujourd'hui : \(who) — \(amount)"
+            } else {
+                message = "Échéance dans \(item.daysUntil) jour(s) : \(who) — \(amount)"
+            }
+            alerts.append(DashboardAlert(id: "installment-\(item.eventID)-\(item.dueOn)-\(index)",
+                                         symbol: item.daysUntil < 0 ? "exclamationmark.circle" : "clock",
+                                         message: message, eventID: item.eventID))
+        }
         if snapshot.overpaidCount > 0 {
             alerts.append(DashboardAlert(id: "overpaid", symbol: "exclamationmark.triangle",
                 message: String(format: "%ld trop-perçu(s) enregistré(s) : %.3f DT au total", snapshot.overpaidCount, snapshot.overpaidTotal),
