@@ -7,6 +7,7 @@ struct ArtistsView: View {
     let onChange: () -> Void
     @State private var rows: [Artist] = []
     @State private var showingAdd = false
+    @State private var showingEnsembles = false
     @State private var editingArtist: Artist?
     @State private var errorMessage: String?
 
@@ -15,6 +16,9 @@ struct ArtistsView: View {
             HStack {
                 Text("Membres de Seven Skies").font(.title2.bold())
                 Spacer()
+                Button { showingEnsembles = true } label: { Label("Formations", systemImage: "person.3.sequence") }
+                    .help("Groupes d'artistes habituels, affectables en un clic")
+                    .sheet(isPresented: $showingEnsembles) { EnsemblesView() }
                 Button { showingAdd = true } label: { Label("Ajouter un artiste", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(SSTheme.accent)
             }

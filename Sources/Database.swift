@@ -813,7 +813,7 @@ final class Database {
         guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Ajout de la location impossible.") }
     }
 
-    private func validateArtistSchedule(eventID: Int, artistID: Int, artistName: String,
+    func validateArtistSchedule(eventID: Int, artistID: Int, artistName: String,
                                         dateOverride: String? = nil, startOverride: String? = nil,
                                         endOverride: String? = nil) throws {
         let current = try prepare("SELECT event_date, start_time, end_time, title FROM events WHERE id = ?")
