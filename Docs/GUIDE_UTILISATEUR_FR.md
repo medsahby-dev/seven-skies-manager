@@ -4,15 +4,15 @@ Version 0.10. Ce guide s'adresse aux chefs de troupe et aux personnes qui gèren
 
 Seven Skies Manager est une application pour Mac (macOS 12 Monterey ou plus récent). Elle fonctionne sans Internet. Toutes vos données restent sur votre Mac.
 
-Les sections suivies de la mention « (module 0.10 — à vérifier après intégration) » décrivent des fonctions en cours de finalisation.
-
 ---
 
-## 1. Installation (module 0.10 — à vérifier après intégration)
+## 1. Installation
 
-1. Double-cliquez sur le fichier `.dmg` reçu. Une fenêtre s'ouvre.
+1. Double-cliquez sur le fichier `.dmg` reçu (par exemple `Seven-Skies-Manager-0.10.0-demo.dmg`). Une fenêtre « Seven Skies Manager » s'ouvre.
 2. Faites glisser **Seven Skies Manager** sur le dossier **Applications**.
 3. Ouvrez le dossier Applications.
+
+La fenêtre du `.dmg` contient aussi deux fichiers : **LISEZMOI.txt** (ces instructions) et **LICENCE_FR.txt** (les conditions d'utilisation).
 
 **Première ouverture.** L'application n'est pas encore certifiée par Apple. Un double-clic affiche donc un message d'alerte. Pour l'ouvrir la première fois :
 
@@ -24,13 +24,13 @@ Les fois suivantes, un double-clic suffit.
 
 [Capture : fenêtre du .dmg]
 
-## 2. Version de démonstration et licence (module 0.10 — à vérifier après intégration)
+## 2. Version de démonstration et licence
 
-La version de démonstration contient toutes les fonctions. Elle est limitée à **20 utilisations**, c'est-à-dire 20 ouvertures de l'application. Un bandeau en haut de l'écran indique le nombre d'utilisations restantes.
+La version de démonstration contient toutes les fonctions. Elle est limitée à **20 utilisations**, c'est-à-dire 20 ouvertures de l'application. Un bandeau en haut de l'écran indique « Version de démonstration — X utilisation(s) restante(s) », avec un bouton **Saisir une clé**.
 
-Au premier lancement, les conditions d'utilisation s'affichent. Vous devez les accepter pour continuer.
+**Au premier lancement**, la fenêtre **Conditions d'utilisation** s'affiche. Cliquez sur **J'accepte les conditions** pour continuer, ou sur **Refuser et quitter**. Vous pouvez relire ces conditions à tout moment dans Paramètres, carte **Licence**, bouton **Conditions d'utilisation**.
 
-**Une fois la limite atteinte :**
+**Une fois la limite atteinte**, le bandeau devient orange et propose **Ouvrir Paramètres**. Alors :
 - vous ne pouvez plus créer de nouvelles prestations ;
 - **tout le reste reste possible** : consulter et modifier vos données, enregistrer des paiements et des remboursements, produire des documents, sauvegarder.
 
@@ -38,10 +38,12 @@ Vos données ne sont jamais bloquées.
 
 **Activer une licence :**
 1. Ouvrez **Paramètres**, carte **Licence**.
-2. Collez la clé de licence que vous avez reçue.
-3. Cliquez sur **Activer**.
+2. Collez la clé reçue dans le champ « Collez ici votre clé de licence ».
+3. Cliquez sur **Activer la licence**.
 
-La limite disparaît définitivement. Le nom du titulaire s'affiche dans la carte.
+Le message « Licence activée au nom de… » confirme l'activation, et la limite disparaît définitivement. La clé est vérifiée sur votre Mac, sans Internet.
+
+**Important :** une clé n'est valable que si elle a été émise par l'éditeur de Seven Skies Manager pour la version que vous avez reçue. Sans clé fournie par l'éditeur, la version de démonstration ne peut pas être débloquée.
 
 ## 3. L'écran principal
 
@@ -190,54 +192,67 @@ Ce résultat est **provisoire** : il ne comprend ni les impôts ni les frais gé
 
 [Capture : finances]
 
-## 11. Répertoire musical (module 0.10 — à vérifier après intégration)
+## 11. Répertoire musical
 
 **Le répertoire**
-L'écran **Répertoire musical** liste les morceaux de la troupe. Il propose une recherche et un filtre par style. Pour chaque morceau, vous pouvez renseigner :
-- le titre (obligatoire) ;
-- l'interprète ;
-- le style (Tarab, Mezoued, Malouf, Chaâbi…) ;
-- la tonalité ou le maqam (Rast, Bayati, Hijaz, Saba…) ;
-- le tempo, facultatif ;
-- la durée, au format mm:ss (par exemple 4:30) ;
-- des notes.
+L'écran **Répertoire musical** liste les morceaux de la troupe, avec leur nombre et leur durée totale. Il propose une recherche (titre, interprète, maqam, notes) et un filtre par style (**Tous les styles** par défaut).
 
-Un morceau déjà utilisé dans un programme ne peut pas être supprimé. Vous pouvez en revanche l'**archiver** : il disparaît de la liste sans perdre l'historique. Cochez l'option correspondante pour afficher aussi les morceaux archivés.
+Cliquez sur **Ajouter un morceau**. Pour chaque morceau, vous pouvez renseigner :
+- le **titre** (obligatoire) ;
+- l'**interprète / auteur** ;
+- le **style** : saisie libre ou suggestion (Tarab, Mezoued, Malouf, Chaâbi, Oriental…) ;
+- la **tonalité ou le maqam** : saisie libre ou suggestion (Rast, Bayati, Hijaz, Saba, Nahawand…) ;
+- le **tempo** en BPM, facultatif (entre 20 et 300) ;
+- la **durée**, au format minutes:secondes (par exemple 4:30) ;
+- des **notes** (arrangement, chanteur, moment de la soirée…).
+
+Cliquez sur un morceau pour le modifier. Deux icônes figurent sur chaque ligne :
+- **Archiver** (ou **Désarchiver**) : le morceau disparaît de la liste sans être supprimé. Cochez **Afficher les archivés** pour le revoir ; il porte alors la mention « ARCHIVÉ ».
+- **Supprimer** : la suppression est définitive. Elle est refusée si le morceau figure dans le programme d'une prestation ; archivez-le dans ce cas.
 
 **Le programme d'une prestation**
-Depuis la fiche de prestation, le bouton **Programme musical** permet de :
-- composer la liste des morceaux dans l'ordre de passage ;
-- déplacer, retirer et annoter chaque morceau (par exemple « Entrée des mariés ») ;
-- comparer la durée totale du programme à celle de la prestation ;
-- exporter le programme en PDF.
+Ouvrez la fiche d'une prestation (**Détails**), puis cliquez sur **Programme musical**. Vous pouvez :
+- **Ajouter des morceaux** depuis le répertoire (les morceaux archivés ne sont pas proposés) ;
+- déplacer chaque morceau (**Monter**, **Descendre**), le **retirer du programme** ou lui ajouter une **note** (par exemple « Entrée des mariés ») ;
+- comparer la durée totale du programme à celle de la prestation. Un message signale si le programme dépasse la durée prévue. Les horaires de la prestation doivent être renseignés pour cette comparaison ;
+- **Exporter le programme (PDF)**.
 
 [Capture : répertoire]
 
-## 12. Documents (module 0.10 — à vérifier après intégration)
+## 12. Documents
 
 L'écran **Documents** produit et conserve les documents de chaque prestation :
-- **devis** ;
-- **reçu d'acompte** ;
-- **reçu de paiement** ;
-- **contrat** ;
-- **récapitulatif financier**.
+- **Devis** (valable 30 jours) ;
+- **Reçu d'acompte** ;
+- **Reçu de paiement** ;
+- **Contrat** ;
+- **Récapitulatif financier**.
 
-Le devis n'est pas une facture, et le document le précise.
+Ces documents ne sont pas des factures, et chacun le précise.
 
 **Créer un document**
 1. Cliquez sur **Nouveau document**.
-2. Choisissez la prestation et le type de document.
+2. Choisissez la prestation et le type de document. Pour un reçu de paiement, saisissez le **montant encaissé**.
 3. Vérifiez l'aperçu.
-4. Enregistrez le PDF à l'emplacement de votre choix.
+4. Cliquez sur **Enregistrer le PDF…** et choisissez l'emplacement.
 
-**Numérotation.** Chaque document reçoit automatiquement un numéro unique par type et par année, par exemple DEV-2027-0001 pour un devis. Les numéros ne sont jamais réutilisés.
+**Le reçu de paiement documente un encaissement, il ne l'enregistre pas.** Il indique le montant saisi et le solde restant, mais il ne modifie pas l'acompte enregistré de la prestation. Si le client a payé, mettez aussi à jour la prestation (bouton **Modifier** de sa fiche).
 
-**Le registre** liste tous les documents, avec un filtre par type et une recherche. Les actions possibles sont :
+**Numérotation.** Chaque document reçoit automatiquement un numéro unique, par type et par année :
+- **DEV**-2027-0001 : devis ;
+- **RAC**-… : reçu d'acompte ;
+- **REC**-… : reçu de paiement ;
+- **CTR**-… : contrat ;
+- **RCP**-… : récapitulatif financier.
+
+Les numéros ne sont jamais réutilisés ni modifiés.
+
+**Le registre** liste tous les documents, avec un filtre par type (**Tous les types** par défaut) et une recherche par numéro, client ou prestation. Les actions possibles sont :
 - **Ouvrir** ou **Afficher dans le Finder** ;
-- **Régénérer** le fichier, avec le même numéro, s'il a été déplacé ou supprimé ;
-- **Annuler** un document, avec un motif obligatoire. Il reste visible dans le registre, marqué comme annulé.
+- **Régénérer**, si le fichier a été déplacé ou supprimé (la mention « Fichier introuvable » s'affiche alors). Le document garde son numéro et sa date, mais **reprend les montants actuels de la prestation** ;
+- **Annuler**, avec un motif obligatoire. L'annulation est définitive : le document reste au registre avec son numéro, marqué « ANNULÉ ».
 
-Les coordonnées de la troupe (adresse, téléphone, e-mail, matricule fiscal) qui figurent sur les documents se règlent dans **Paramètres**.
+Les coordonnées de la troupe (adresse, téléphone, e-mail, matricule fiscal facultatif) qui figurent en tête des documents se règlent dans **Paramètres**, carte **Coordonnées de la troupe**.
 
 [Capture : documents]
 
@@ -247,6 +262,9 @@ Les coordonnées de la troupe (adresse, téléphone, e-mail, matricule fiscal) q
 - **Nom de la troupe** : affiché en tête du contrat PDF.
 - **Mentions et conditions du contrat**.
 - **Rétablir les valeurs par défaut**.
+
+**Coordonnées de la troupe**
+- Adresse, téléphone, adresse e-mail et matricule fiscal (facultatif), repris en tête des devis, reçus et récapitulatifs.
 
 **Données et sauvegardes**
 - **Sauvegarde automatique** : une copie de la base est faite au premier lancement de chaque journée, avant toute mise à jour. Les 14 dernières copies sont conservées dans le dossier « Sauvegardes », à côté de la base.
@@ -262,6 +280,9 @@ Les coordonnées de la troupe (adresse, téléphone, e-mail, matricule fiscal) q
 5. Relancez l'application et vérifiez vos données.
 
 En cas de doute, ne remplacez rien et demandez de l'aide : vos données sont précieuses.
+
+**Licence**
+- État de la version (démonstration ou licence activée), saisie de la clé et accès aux **Conditions d'utilisation**. Voir la section 2.
 
 ## 14. Questions fréquentes
 
