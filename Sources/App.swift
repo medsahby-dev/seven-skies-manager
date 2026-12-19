@@ -181,6 +181,9 @@ struct SplashRootView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 try Database.shared.initialize()
+                // Version de démonstration : une utilisation est comptée par lancement réussi.
+                if LicenseManager.isDemoBuild { LicenseManager.recordLaunch() }
+                LicenseStatus.shared.refresh()
                 DispatchQueue.main.async {
                     withAnimation(.easeInOut(duration: 0.35)) {
                         progress = 1.0
@@ -257,6 +260,8 @@ struct MainView: View {
         return AppSection.allCases.first { "\($0)" == requested } ?? .dashboard
     }
     @State private var refreshToken = UUID()
+    @ObservedObject private var licence = LicenseStatus.shared
+    @State private var showingTerms = false
     private let teal = SSTheme.accent
 
     var body: some View {
@@ -271,6 +276,7 @@ struct MainView: View {
                     Spacer()
                     Text(Date(), style: .date).font(.callout).foregroundColor(.secondary)
                 }
+                LicenseBanner(state: licence.state) { selection = .settings }
                 Group {
                     switch selection {
                     case .dashboard: DashboardView(refreshToken: refreshToken)
@@ -296,6 +302,18 @@ struct MainView: View {
         .tint(SSTheme.accent)
         .foregroundColor(SSTheme.textPrimary)
         .environment(\.colorScheme, .light)
+        .onAppear {
+            licence.refresh()
+            // Version de démonstration : conditions d'utilisation à accepter une fois, au premier lancement.
+            if LicenseManager.isDemoBuild && !LicenseManager.termsAccepted { showingTerms = true }
+        }
+        .sheet(isPresented: $showingTerms) {
+            LicenseTermsSheet(requiresAcceptance: true) {
+                LicenseManager.termsAccepted = true
+                showingTerms = false
+            }
+            .ssModalSurface()
+        }
     }
 
     private var sidebar: some View {
@@ -365,5 +383,143 @@ struct MainView: View {
         }
         .padding(.horizontal, 14).frame(width: 235).frame(maxHeight: .infinity, alignment: .top)
         .background(SSTheme.sidebar).foregroundColor(SSTheme.textPrimary)
+    }
+}
+
+// MARK: - Licence : interface (bandeau, conditions d'utilisation, carte des Paramètres)
+
+// Bandeau discret affiché uniquement dans la version de démonstration.
+struct LicenseBanner: View {
+    let state: LicenseState
+    let openSettings: () -> Void
+
+    var body: some View {
+        switch state {
+        case .demo(let remaining):
+            banner(text: "Version de démonstration — \(remaining) utilisation(s) restante(s)",
+                   color: SSTheme.accent, button: "Saisir une clé")
+        case .demoExpired:
+            banner(text: "Version de démonstration : limite atteinte. Vos données restent accessibles ; la création de nouvelles prestations nécessite une clé de licence.",
+                   color: SSTheme.warning, button: "Ouvrir Paramètres")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func banner(text: String, color: Color, button: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key.fill").foregroundColor(color)
+            Text(text).font(.callout).foregroundColor(SSTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button(button, action: openSettings).buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(color.opacity(0.12))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(color.opacity(0.45), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+// Conditions d'utilisation : à accepter au premier lancement de la version démo, ou simplement consultées.
+struct LicenseTermsSheet: View {
+    let requiresAcceptance: Bool
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Conditions d'utilisation").ssModalTitle()
+            ScrollView {
+                Text(LicenseManager.termsText)
+                    .font(.system(size: 12))
+                    .foregroundColor(SSTheme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+            .background(SSTheme.surface)
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(SSTheme.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            HStack {
+                if requiresAcceptance {
+                    Button("Refuser et quitter") { NSApp.terminate(nil) }
+                    Spacer()
+                    Button("J'accepte les conditions") { onDone() }
+                        .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                } else {
+                    Spacer()
+                    Button("Fermer") { onDone() }
+                        .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 620, height: 520)
+    }
+}
+
+// Carte « Licence » de l'écran Paramètres.
+struct LicenseCardView: View {
+    @ObservedObject private var licence = LicenseStatus.shared
+    @State private var keyText = ""
+    @State private var message: String?
+    @State private var isError = false
+    @State private var showingTerms = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Licence", systemImage: "key").font(.headline)
+            Text(stateDescription)
+                .font(.callout)
+                .foregroundColor(licence.state == .demoExpired ? SSTheme.warning : SSTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if LicenseManager.isDemoBuild {
+                TextField("Collez ici votre clé de licence", text: $keyText)
+                HStack {
+                    Button("Activer la licence") { activate() }
+                        .buttonStyle(.borderedProminent).tint(SSTheme.accent)
+                        .disabled(keyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Spacer()
+                    Button("Conditions d'utilisation") { showingTerms = true }
+                }
+                if let message = message {
+                    Text(message).font(.caption)
+                        .foregroundColor(isError ? SSTheme.danger : SSTheme.success)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Button("Conditions d'utilisation") { showingTerms = true }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ssCard(padding: 16, radius: 12)
+        .onAppear { licence.refresh() }
+        .sheet(isPresented: $showingTerms) {
+            LicenseTermsSheet(requiresAcceptance: false) { showingTerms = false }.ssModalSurface()
+        }
+    }
+
+    private var stateDescription: String {
+        switch licence.state {
+        case .full: return "Version complète : aucune limite d'utilisation."
+        case .licensed(let name): return "Licence activée au nom de \(name)."
+        case .demo(let remaining):
+            return "Version de démonstration : \(remaining) utilisation(s) restante(s) sur \(LicenseCore.demoLaunchLimit)."
+        case .demoExpired:
+            return "Version de démonstration : limite de \(LicenseCore.demoLaunchLimit) utilisations atteinte. Vos données restent consultables et modifiables ; une clé est nécessaire pour créer de nouvelles prestations."
+        }
+    }
+
+    private func activate() {
+        do {
+            let payload = try LicenseManager.activate(key: keyText)
+            isError = false
+            message = "Licence activée au nom de \(payload.n). Merci !"
+            keyText = ""
+        } catch {
+            isError = true
+            message = error.localizedDescription
+        }
+        licence.refresh()
     }
 }

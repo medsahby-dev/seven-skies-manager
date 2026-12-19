@@ -25,6 +25,7 @@ struct SettingsView: View {
                 contractCard
                 OrganizationSettingsCard()
                 dataCard
+                LicenseCardView()
                 aboutCard
             }
             .padding(2)

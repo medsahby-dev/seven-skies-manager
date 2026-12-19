@@ -1,0 +1,24 @@
+MODÈLE À FAIRE RELIRE PAR UN JURISTE AVANT COMMERCIALISATION.
+
+SEVEN SKIES MANAGER — CONDITIONS D'UTILISATION
+
+1. Objet
+Seven Skies Manager est un logiciel de gestion destiné aux troupes musicales et aux professionnels de l'événementiel. Les présentes conditions encadrent son utilisation. Utiliser le logiciel, c'est accepter ces conditions.
+
+2. Version de démonstration
+La version de démonstration est gratuite. Elle permet un nombre limité d'ouvertures du logiciel. Au-delà, la création de nouvelles prestations nécessite une clé de licence. Les données déjà saisies restent toujours consultables, modifiables et exportables.
+
+3. Licence
+Une clé de licence accorde à son titulaire un droit d'utilisation personnel et non exclusif du logiciel, pour les besoins de sa propre troupe ou de sa propre activité. Ce droit n'emporte aucune cession de propriété sur le logiciel.
+
+4. Interdictions
+Sauf accord écrit de l'éditeur, il est interdit de revendre, louer, prêter ou diffuser le logiciel ou une clé de licence, de contourner le mécanisme de licence, et de décompiler, désassembler ou modifier le logiciel, dans les limites permises par la loi applicable.
+
+5. Vos données
+Les données saisies dans le logiciel vous appartiennent. Elles sont enregistrées localement sur votre Mac et ne sont transmises à personne par le logiciel. Vous êtes responsable de leurs sauvegardes ; le logiciel propose des sauvegardes automatiques et manuelles pour vous y aider.
+
+6. Absence de garantie
+Le logiciel est fourni « en l'état ». L'éditeur s'efforce d'en assurer le bon fonctionnement mais ne garantit pas l'absence d'erreurs. Vérifiez les montants et les documents produits avant de les utiliser. Dans les limites permises par la loi applicable, l'éditeur ne pourra être tenu responsable des dommages indirects liés à l'utilisation du logiciel.
+
+7. Contact
+Pour toute question sur la licence ou pour obtenir une clé, contactez l'éditeur de Seven Skies Manager.

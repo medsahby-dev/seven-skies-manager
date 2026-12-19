@@ -9,15 +9,18 @@ SOURCES=( "$ROOT"/Sources/*.swift "$ROOT"/Sources/*/*.swift )
 # Options (toutes facultatives ; sans option, le comportement est celui d'avant : Intel x86_64 seul).
 UNIVERSAL=0
 RELEASE=0
+DEMO=0
 usage() {
-  echo "Utilisation : ./build.sh [--universal] [--release]"
+  echo "Utilisation : ./build.sh [--universal] [--release] [--demo]"
   echo "  --universal  binaire universel Intel x86_64 + Apple Silicon arm64 (macOS 12 minimum)"
   echo "  --release    compilation optimisée (-O)"
+  echo "  --demo       version de démonstration (nombre d'utilisations limité, déblocage par clé de licence)"
 }
 for arg in "$@"; do
   case "$arg" in
     --universal) UNIVERSAL=1 ;;
     --release) RELEASE=1 ;;
+    --demo) DEMO=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Option inconnue : $arg"; usage; exit 2 ;;
   esac
@@ -36,7 +39,7 @@ echo "Sources compilées : ${#SOURCES[@]} fichiers"
 # Repart d'un paquet propre : aucune ancienne ressource ne reste par erreur dans l'application.
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-for asset in SevenSkiesLogo.jpeg SevenSkiesBandPhoto.png; do
+for asset in SevenSkiesLogo.jpeg SevenSkiesBandPhoto.png LICENCE_FR.txt; do
   if [[ -f "$ROOT/Resources/$asset" ]]; then
     cp "$ROOT/Resources/$asset" "$APP/Contents/Resources/$asset"
   fi
@@ -84,6 +87,8 @@ fi
 
 SWIFT_FLAGS=(-parse-as-library -framework SwiftUI -framework AppKit -lsqlite3)
 if [[ "$RELEASE" == "1" ]]; then SWIFT_FLAGS+=(-O); fi
+# Version de démonstration : active la limite d'utilisations (sans cette option, version complète sans limite).
+if [[ "$DEMO" == "1" ]]; then SWIFT_FLAGS+=(-D SSM_DEMO); echo "Version de démonstration (SSM_DEMO)."; fi
 BIN="$APP/Contents/MacOS/SevenSkiesManager"
 if [[ "$UNIVERSAL" == "1" ]]; then
   ARCHTMP="$(mktemp -d)"

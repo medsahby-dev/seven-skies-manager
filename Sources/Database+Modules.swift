@@ -9,5 +9,6 @@ extension Database {
     func runModuleMigrations() throws {
         try migrateRepertoire()
         try migrateDocuments()
+        try migrateLicence()
     }
 }
