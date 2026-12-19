@@ -23,6 +23,7 @@ struct SettingsView: View {
                 }
 
                 contractCard
+                OrganizationSettingsCard()
                 dataCard
                 aboutCard
             }
