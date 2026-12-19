@@ -1,0 +1,276 @@
+### Exécution 1 : scénario complet
+  OK    base de test utilisée, pas la base réelle
+  OK    chemin de base = /Users/runner/work/seven-skies-manager/seven-skies-manager/ci-output/demo-tests-regression.sqlite
+
+== Clients, artistes, prestations
+  OK    addOrFindClient retrouve le client existant (casse et espaces)
+  OK    2 artistes enregistrés
+  OK    solde de la prestation = total − acompte
+  OK    historique client : 1 prestation
+
+== Cachets et paiements artistes
+  OK    affectation avec paiement initial : payé 100, reste 400
+  OK    statut partial
+  OK    paiement initial tracé dans l'historique
+  OK    conflit d'horaire détecté (prestation après minuit) — « Conflit d'horaire : Chanteur Démo est déjà affecté(e) à « Mariage A » sur ce créneau. Modifiez les horaires ou la formation. »
+  OK    aucun cachet créé après le conflit
+  OK    cachet négatif refusé — « Le cachet convenu doit être un montant positif ou nul. »
+  OK    paiement complet : reste 0
+  OK    statut paid
+  OK    note du versement artiste conservée
+
+== Trop-perçus (option A)
+  OK    versement au-delà du cachet : trop-perçu 50
+  OK    statut overpaid
+  OK    module Rémunérations : trop-perçu 50, reste 0
+  OK    charges artistes = montant versé (550) quand il dépasse le cachet
+  OK    somme de l'historique = montant payé (pas de double comptabilisation)
+
+== Modification du cachet
+  OK    motif obligatoire — « Le motif de modification du cachet est obligatoire. »
+  OK    hausse du cachet : trop-perçu résorbé, reste 50
+  OK    statut repassé à partial
+  OK    baisse sous le payé : overpaid
+  OK    2 modifications tracées dans l'historique
+  OK    3 paiements tracés dans l'historique
+
+== Personnel
+  OK    staff : versement partiel
+  OK    staff : trop-perçu accepté
+  OK    charges staff = 220 (versé > convenu)
+  OK    staff : versement nul refusé — « Le montant du versement doit être supérieur à zéro. »
+
+== Paiement groupé (tout ou rien)
+  OK    lot contenant un montant invalide refusé — « Chaque montant doit être supérieur à zéro. »
+  OK    lot refusé : aucun versement partiel enregistré (annulation complète)
+  OK    lot avec dépassement : overpaid
+
+== Dépenses et locations
+  OK    dépenses = 180
+  OK    location = 400 + 50 + 30
+
+== Modification de prestation et remboursements
+  OK    modification de prestation refusée si elle crée un conflit d'horaire — « Conflit d'horaire : Musicien Démo est déjà affecté(e) à « Mariage A » sur ce créneau. Modifiez les horaires ou la formation. »
+  OK    prestation inchangée après le refus
+  OK    remboursement refusé pour une prestation non annulée — « Un remboursement ne peut être enregistré que pour une prestation annulée. »
+  OK    remboursement enregistré
+  OK    acompte conservé 500 → 300
+  OK    total des remboursements = 200
+  OK    remboursement supérieur à l'acompte refusé — « Le remboursement dépasse l'acompte disponible de 300.000 DT. »
+  OK    intégrité SQLite
+  OK    aucune clé étrangère orpheline
+  OK    artistes : paid_amount = somme des versements, partout
+  OK    staff : paid_amount = somme des versements, partout
+
+Résultat : 46 réussi(s), 0 échec(s)
+### Exécution 2 : nouveau processus, vérification de la conservation des données
+  OK    base de test utilisée, pas la base réelle
+  OK    chemin de base = /Users/runner/work/seven-skies-manager/seven-skies-manager/ci-output/demo-tests-regression.sqlite
+
+== Conservation des données après fermeture et réouverture
+  OK    artistes conservés
+  OK    clients conservés
+  OK    prestations conservées
+  OK    versements artistes conservés (4)
+  OK    versements staff conservés (2)
+  OK    historique des cachets conservé (2)
+  OK    remboursement conservé
+
+Résultat : 9 réussi(s), 0 échec(s)
+### Exécution 3 : scénarios complémentaires (base distincte)
+  OK    base de test utilisée, pas la base réelle
+  OK    chemin de base = /Users/runner/work/seven-skies-manager/seven-skies-manager/ci-output/demo-tests-complementaires.sqlite
+
+== Lot 5 : compteurs, lignes de charges, modifications
+  OK    prestations à venir : seules les futures non annulées comptent
+  OK    liste du personnel de la prestation : 2 lignes
+  OK    liste des locations : total 130
+  OK    affectation avec versement : suppression refusée — « Des versements sont enregistrés pour ce membre du personnel : l'affectation ne peut pas être supprimée. »
+  OK    versement conservé après le refus
+  OK    affectation sans versement supprimée
+  OK    dépense supprimée
+  OK    suppression d'une dépense déjà supprimée signalée — « Ligne introuvable : rien n'a été supprimé. »
+  OK    location supprimée
+  OK    totaux mis à jour après suppression
+  OK    artiste modifié
+  OK    cachet déjà affecté : nom d'origine et montant conservés
+  OK    artiste sans nom refusé — « Le nom de l'artiste est obligatoire. »
+  OK    client modifié
+  OK    client sans nom refusé — « Le nom du client est obligatoire. »
+  OK    lot 5 : intégrité SQLite
+
+== Lot 6
+  OK    lot 6 : table remuneration_corrections créée (migration additive)
+
+-- Corrections tracées
+  OK    lot 6 : versement erroné de 500 pour un cachet de 300 = overpaid
+  OK    lot 6 : correction de -200 → payé 300, plus de trop-perçu
+  OK    lot 6 : statut recalculé : paid
+  OK    lot 6 : le versement d'origine est conservé (rien n'est effacé)
+  OK    lot 6 : la correction apparaît dans l'historique des versements
+  OK    lot 6 : aucun identifiant en double dans l'historique
+  OK    lot 6 : la correction apparaît dans l'historique du cachet
+  OK    lot 6 : correction positive +50 → payé 350, trop-perçu 50
+  OK    lot 6 : correction rendant le payé négatif refusée — « Correction impossible : le montant payé deviendrait négatif (déjà payé : 350.000 DT). »
+  OK    lot 6 : correction sans motif refusée — « Le motif de la correction est obligatoire. »
+  OK    lot 6 : correction nulle refusée — « Le montant de la correction doit être différent de zéro. »
+  OK    lot 6 : rémunération inconnue refusée — « Rémunération introuvable. »
+  OK    lot 6 : les corrections refusées n'ont rien modifié (payé 350)
+  OK    lot 6 : staff — correction négative possible malgré CHECK(amount > 0) sur staff_payments : payé 60, partial
+  OK    lot 6 : correction staff visible dans l'historique
+  OK    lot 6 : artiste — payé = versements + corrections
+  OK    lot 6 : staff — payé = versements + corrections
+
+-- Charges utilisées par Finances
+  OK    lot 6 : charges artistes = 350 (versé après corrections > convenu 300)
+  OK    lot 6 : charges staff = 100 (convenu > versé 60)
+
+-- Prestation remboursée protégée
+  OK    lot 6 : une prestation remboursée ne peut pas repasser en confirmée — « Cette prestation a déjà fait l'objet d'un remboursement : elle doit rester annulée. »
+  OK    lot 6 : l'acompte d'une prestation remboursée ne peut plus être modifié — « Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (500.000 DT) ne peut plus être modifié ici. »
+  OK    lot 6 : statut et acompte inchangés après les refus
+  OK    lot 6 : les autres informations restent modifiables
+  OK    lot 6 : remboursement conservé
+
+== Lot 7 : sauvegardes, paramètres et contrat PDF
+
+-- Sauvegarde à la demande
+  OK    fichier de sauvegarde créé
+  OK    sauvegarde intègre (integrity_check)
+  OK    la sauvegarde contient le même nombre de lignes dans chaque table
+  OK    la sauvegarde contient les dernières données saisies
+  OK    une nouvelle sauvegarde remplace proprement l'ancienne copie
+  OK    aucun fichier temporaire laissé
+  OK    sauvegarde sur la base en cours d'utilisation refusée — « La sauvegarde ne peut pas remplacer la base en cours d'utilisation. »
+
+-- Dossier et rotation des sauvegardes automatiques
+  OK    dossier « Sauvegardes » placé à côté de la base
+  OK    nom de sauvegarde automatique reconnu
+  OK    la base elle-même n'est jamais prise pour une sauvegarde
+  OK    les sauvegardes manuelles et les noms approchants sont ignorés
+  OK    rotation : 6 sauvegardes à supprimer sur 20 (14 conservées)
+  OK    rotation : ce sont les 6 plus anciennes
+  OK    rotation : la base et les sauvegardes manuelles ne sont jamais supprimées
+  OK    rotation : rien à supprimer sous le seuil
+  OK    sauvegarde du jour détectée
+  OK    aucune sauvegarde détectée pour un autre jour
+
+-- Contrat PDF
+  OK    le nom de la troupe est en tête du contrat
+  OK    les mentions et la signature utilisent les paramètres
+  OK    référence et conditions financières présentes
+  OK    nom par défaut inchangé (SEVEN SKIES BAND)
+  OK    PDF du contrat écrit
+  OK    contrat ordinaire : 1 page (obtenu : 1)
+  OK    PDF d'un contrat long écrit
+  OK    contrat long : texte poursuivi sur plusieurs pages (5 pages)
+  OK    la fin du contrat (signatures) figure bien dans le PDF
+  OK    format A4
+
+== Répertoire musical
+  OK    tables songs et event_setlist créées
+  OK    saisie des durées (4:30, 1:02:30, 5, vide, invalides)
+  OK    affichage des durées
+  OK    titre vide refusé — « Le titre du morceau est obligatoire. »
+  OK    tempo hors limites refusé — « Le tempo doit être compris entre 20 et 300 BPM. »
+  OK    durée négative refusée — « La durée du morceau ne peut pas être négative. »
+  OK    3 morceaux enregistrés
+  OK    recherche par maqam (insensible à la casse)
+  OK    filtre par style
+  OK    liste des styles utilisés
+  OK    morceau modifié
+  OK    programme ordonné dans l'ordre d'ajout
+  OK    note de l'élément conservée
+  OK    durée totale du programme = 270 + 200 + 240
+  OK    durée prévue d'une prestation après minuit
+  OK    déplacement vers le haut
+  OK    déplacement impossible au-delà du début : sans effet
+  OK    positions renumérotées 1, 2, 3
+  OK    note modifiée
+  OK    suppression refusée pour un morceau au programme — « Ce morceau figure dans le programme de 1 prestation(s) : il ne peut pas être supprimé. Archivez-le pour le masquer du répertoire. »
+  OK    morceau conservé après le refus
+  OK    morceau archivé masqué, visible avec les archivés
+  OK    archivage : le programme reste intact
+  OK    morceau archivé non ajoutable au programme — « Ce morceau est archivé : désarchivez-le pour l'ajouter au programme. »
+  OK    retrait du programme
+  OK    positions renumérotées après retrait
+  OK    morceau hors programme supprimé
+  OK    répertoire : intégrité SQLite
+  OK    répertoire : aucune clé étrangère orpheline
+
+== Documents : registre numéroté et rendu PDF
+
+-- Numérotation
+  OK    devis numérotés en séquence (DEV-2027-0001, DEV-2027-0002)
+  OK    séquence propre à chaque type (RAC-2027-0001)
+  OK    séquence propre à chaque année (DEV-2028-0001)
+  OK    préfixes REC, CTR et RCP
+  OK    numéros uniques
+  OK    montant négatif refusé — « Le montant du document doit être positif ou nul. »
+
+-- Annulation
+  OK    annulation sans motif refusée — « Le motif d'annulation est obligatoire. »
+  OK    document annulé avec son motif
+  OK    numéro conservé après annulation
+  OK    double annulation refusée — « Ce document est déjà annulé. »
+  OK    numéro annulé jamais réutilisé (DEV-2027-0003)
+
+-- Filtres
+  OK    filtre par type : 4 devis
+  OK    recherche par numéro
+  OK    recherche par client (casse ignorée)
+  OK    type + recherche par prestation
+
+-- Rendu texte (montants à 3 décimales)
+  OK    devis : en-tête, numéro, montant, validité, mention « pas une facture »
+  OK    reçu d'acompte : acompte et solde
+  OK    reçu de paiement : montant et solde restant
+  OK    contrat : texte existant numéroté
+  OK    récapitulatif financier
+
+-- PDF et emplacement
+  OK    PDF du devis écrit
+  OK    PDF non vide (17646 octets)
+  OK    PDF lisible (au moins une page)
+  OK    avant enregistrement : fichier introuvable signalé
+  OK    emplacement du PDF enregistré
+  OK    emplacement d'un document inexistant refusé — « Mise à jour de l'emplacement du document impossible. »
+  OK    documents : intégrité SQLite
+
+== Licence et version de démonstration
+  OK    clé valide acceptée (nom du titulaire lu)
+  OK    espaces et retours à la ligne collés avec la clé tolérés
+  OK    signature altérée refusée — « Clé de licence invalide : elle n'a pas été émise pour Seven Skies Manager ou a été modifiée. »
+  OK    contenu modifié (autre nom) refusé — « Clé de licence invalide : elle n'a pas été émise pour Seven Skies Manager ou a été modifiée. »
+  OK    clé signée par une autre clé privée refusée — « Clé de licence invalide : elle n'a pas été émise pour Seven Skies Manager ou a été modifiée. »
+  OK    clé d'un autre produit refusée — « Cette clé de licence concerne un autre produit. »
+  OK    clé malformée refusée — « Clé de licence illisible. Copiez-la en entier, sans espace ni retour à la ligne. »
+  OK    clé publique vide : aucune clé ne peut être validée — « Aucune clé publique d'éditeur n'est configurée dans cette version : la clé ne peut pas être vérifiée. »
+  OK    la clé de test n'est pas acceptée par la clé publique embarquée
+  OK    compilation normale : aucune limite
+  OK    démo : 1re ouverture, 19 restantes
+  OK    démo : la 20e ouverture est encore complète
+  OK    démo : limite dépassée à la 21e ouverture
+  OK    démo + licence : débloquée
+  OK    compteur initial à 0
+  OK    2 ouvertures comptées dans les réglages ET dans la base
+  OK    réglages effacés : le compteur de la base est conservé
+  OK    valeur retenue = maximum des deux emplacements
+  OK    incrément réécrit aux deux endroits
+  OK    démo non expirée : création de prestation autorisée
+  OK    état expiré simulé
+  OK    démo expirée : nouvelle prestation refusée — « Version de démonstration : limite de 20 utilisations atteinte. Saisissez une clé de licence dans Paramètres pour créer de nouvelles prestations. Vos données restent consultables et modifiables. »
+  OK    démo expirée : lecture des prestations possible
+  OK    démo expirée : modification d'une prestation possible
+  OK    démo expirée : versements possibles
+  OK    démo expirée : remboursements possibles
+  OK    démo expirée : sauvegarde possible
+  OK    activation d'une clé invalide refusée — « Clé de licence illisible. Copiez-la en entier, sans espace ni retour à la ligne. »
+  OK    clé invalide non enregistrée
+  OK    clé valide activée : licence au nom du titulaire
+  OK    après activation : création de prestation de nouveau possible
+  OK    clé enregistrée modifiée à la main : revérifiée et rejetée
+  OK    compilation normale : jamais de limite, même compteur dépassé
+  OK    compilation normale : création de prestation possible
+
+Résultat : 160 réussi(s), 0 échec(s)

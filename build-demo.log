@@ -1,0 +1,40 @@
+Sources compilées : 26 fichiers
+Icône de l'application générée depuis le logo.
+Version de démonstration (SSM_DEMO).
+Compilation x86_64...
+Compilation arm64...
+Architectures : x86_64 arm64
+Signature ad hoc vérifiée.
+Application compilée : /Users/runner/work/seven-skies-manager/seven-skies-manager/build/Seven Skies Manager.app
+Checksumming Protective Master Boot Record (MBR : 0)…
+Protective Master Boot Record (MBR :: verified   CRC32 $DD72F642
+Checksumming GPT Header (Primary GPT Header : 1)…
+ GPT Header (Primary GPT Header : 1): verified   CRC32 $6BED82AF
+Checksumming GPT Partition Data (Primary GPT Table : 2)…
+GPT Partition Data (Primary GPT Tabl: verified   CRC32 $53BA91D1
+Checksumming  (Apple_Free : 3)…
+                    (Apple_Free : 3): verified   CRC32 $00000000
+Checksumming disk image (Apple_APFS : 4)…
+         disk image (Apple_APFS : 4): verified   CRC32 $98F54A94
+Checksumming  (Apple_Free : 5)…
+                    (Apple_Free : 5): verified   CRC32 $00000000
+Checksumming GPT Partition Data (Backup GPT Table : 6)…
+GPT Partition Data (Backup GPT Table: verified   CRC32 $53BA91D1
+Checksumming GPT Header (Backup GPT Header : 7)…
+  GPT Header (Backup GPT Header : 7): verified   CRC32 $BFA7F293
+verified   CRC32 $3AF9BA63
+hdiutil: verify: checksum of "build/Seven-Skies-Manager-0.10.0-demo.dmg" is VALID
+DMG créé : build/Seven-Skies-Manager-0.10.0-demo.dmg (3.0M)
+DMG : build/Seven-Skies-Manager-0.10.0-demo.dmg — 3133198 octets
+OK   application présente
+OK   raccourci Applications
+OK   licence et notice présentes
+OK   licence intégrée à l'application
+Architectures : x86_64 arm64
+OK   x86_64 : minos 12.0
+OK   arm64 : minos 12.0
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.Gid4ZewdNC/Seven Skies Manager.app: valid on disk
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.Gid4ZewdNC/Seven Skies Manager.app: satisfies its Designated Requirement
+OK   signature ad hoc
+OK   version démo lancée
+OK   compteur d'utilisations de la démo : 1
