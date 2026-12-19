@@ -1,0 +1,38 @@
+Sources compilées : 32 fichiers
+Icône de l'application générée depuis le logo.
+Version de démonstration (SSM_DEMO).
+Compilation x86_64...
+Compilation arm64...
+Architectures : x86_64 arm64
+Signature ad hoc vérifiée.
+Application compilée : /Users/runner/work/seven-skies-manager/seven-skies-manager/build/Seven Skies Manager.app
+Checksumming Protective Master Boot Record (MBR : 0)…
+Protective Master Boot Record (MBR :: verified   CRC32 $A8364F62
+Checksumming GPT Header (Primary GPT Header : 1)…
+ GPT Header (Primary GPT Header : 1): verified   CRC32 $D7405DC0
+Checksumming GPT Partition Data (Primary GPT Table : 2)…
+GPT Partition Data (Primary GPT Tabl: verified   CRC32 $69EE5EA1
+Checksumming  (Apple_Free : 3)…
+                    (Apple_Free : 3): verified   CRC32 $00000000
+Checksumming disk image (Apple_APFS : 4)…
+         disk image (Apple_APFS : 4): verified   CRC32 $9679AB88
+Checksumming GPT Partition Data (Backup GPT Table : 5)…
+GPT Partition Data (Backup GPT Table: verified   CRC32 $69EE5EA1
+Checksumming GPT Header (Backup GPT Header : 6)…
+  GPT Header (Backup GPT Header : 6): verified   CRC32 $1E3BDA1F
+verified   CRC32 $B54708E7
+hdiutil: verify: checksum of "build/Seven-Skies-Manager-0.10.0-demo.dmg" is VALID
+DMG créé : build/Seven-Skies-Manager-0.10.0-demo.dmg (3.4M)
+DMG : build/Seven-Skies-Manager-0.10.0-demo.dmg — 3567887 octets
+OK   application présente
+OK   raccourci Applications
+OK   licence et notice présentes
+OK   licence intégrée à l'application
+Architectures : x86_64 arm64
+OK   x86_64 : minos 12.0
+OK   arm64 : minos 12.0
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmp.ewnQv9Ut0F/Seven Skies Manager.app: valid on disk
+/var/folders/kv/x00mssp103lc4kl5y1j8gn_h0000gn/T/tmp.ewnQv9Ut0F/Seven Skies Manager.app: satisfies its Designated Requirement
+OK   signature ad hoc
+OK   version démo lancée
+OK   compteur d'utilisations de la démo : 1
