@@ -11,6 +11,7 @@ struct EventChargesView: View {
     @State private var showingStaff = false
     @State private var showingRental = false
     @State private var showingArtist = false
+    @State private var showingEnsemble = false
     @State private var selectedFeeForPayment: EventArtistFee?
     @State private var selectedFeeForEdit: EventArtistFee?
     @State private var selectedFeeForHistory: EventArtistFee?
@@ -59,6 +60,7 @@ struct EventChargesView: View {
                 Button("Ajouter du staff") { showingStaff = true }
                 Button("Location sonorisation") { showingRental = true }
                 Button("Affecter un artiste") { showingArtist = true }
+                Button("Affecter une formation") { showingEnsemble = true }
             }
             .buttonStyle(.borderedProminent).tint(SSTheme.accent)
             List {
@@ -213,6 +215,9 @@ struct EventChargesView: View {
                     reload()
                 } catch { errorMessage = error.localizedDescription }
             }
+        }
+        .sheet(isPresented: $showingEnsemble, onDismiss: reload) {
+            AssignEnsembleSheet(event: event) { reload() }
         }
         .sheet(isPresented: $showingArtist) {
             ArtistFeeForm { artistID, artistName, defaultFee, agreedFee, paidAmount in
