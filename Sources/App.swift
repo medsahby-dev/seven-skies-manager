@@ -283,7 +283,6 @@ struct MainView: View {
                     case .settings: SettingsView()
                     case .music: RepertoireView()
                     case .documents: DocumentsView()
-                    default: PlaceholderView(title: selection.rawValue)
                     }
                 }
                 Spacer(minLength: 0)

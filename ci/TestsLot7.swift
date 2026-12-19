@@ -72,8 +72,8 @@ extension RegressionTests {
             check(text.hasPrefix("TROUPE DÉMO"), "le nom de la troupe est en tête du contrat")
             check(text.contains("Conditions de démonstration.") && text.contains("Signature TROUPE DÉMO"),
                   "les mentions et la signature utilisent les paramètres")
-            check(text.contains("Référence : SS-\(event.id)") && text.contains("Montant total : 1200.00 DT")
-                  && text.contains("Acompte reçu : 200.00 DT") && text.contains("Solde restant : 1000.00 DT"),
+            check(text.contains("Référence : SS-\(event.id)") && text.contains("Montant total : 1200.000 DT")
+                  && text.contains("Acompte reçu : 200.000 DT") && text.contains("Solde restant : 1000.000 DT"),
                   "référence et conditions financières présentes")
             check(ContractSettings.defaultBandName == "SEVEN SKIES BAND", "nom par défaut inchangé (SEVEN SKIES BAND)")
 
