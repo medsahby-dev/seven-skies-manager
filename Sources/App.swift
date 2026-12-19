@@ -185,6 +185,8 @@ struct SplashRootView: View {
                 if LicenseManager.isDemoBuild { LicenseManager.recordLaunch() }
                 LicenseStatus.shared.refresh()
                 DispatchQueue.main.async {
+                    // Rappels macOS : programmés dès que la base est prête.
+                    ReminderScheduler.shared.reschedule()
                     withAnimation(.easeInOut(duration: 0.35)) {
                         progress = 1.0
                         status = "Votre espace de travail est prêt"
@@ -304,7 +306,14 @@ struct MainView: View {
         .environment(\.colorScheme, .light)
         .onReceive(NotificationCenter.default.publisher(for: .ssmDatabaseDidReset)) { _ in
             refreshToken = UUID()
+            ReminderScheduler.shared.reschedule()
         }
+        // Rappels tenus à jour : retour dans l'application, données modifiées, changement d'écran.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            ReminderScheduler.shared.reschedule()
+        }
+        .onChange(of: refreshToken) { _ in ReminderScheduler.shared.reschedule() }
+        .onChange(of: selection) { _ in ReminderScheduler.shared.reschedule() }
         .onAppear {
             licence.refresh()
             // Version de démonstration : conditions d'utilisation à accepter une fois, au premier lancement.

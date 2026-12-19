@@ -24,6 +24,7 @@ struct SettingsView: View {
 
                 contractCard
                 OrganizationSettingsCard()
+                RemindersSettingsCard()
                 dataCard
                 LicenseCardView()
                 ResetDatabaseCard()
