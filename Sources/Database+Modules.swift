@@ -10,5 +10,7 @@ extension Database {
         try migrateRepertoire()
         try migrateDocuments()
         try migrateLicence()
+        try migrateClientPayments()
+        try migrateEnsembles()
     }
 }
