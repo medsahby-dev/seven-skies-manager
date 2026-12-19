@@ -8,5 +8,6 @@ extension RegressionTests {
         testsRepertoire(path: path)
         testsDocuments(path: path)
         testsLicence(path: path)
+        testsDashboard(path: path)
     }
 }
