@@ -326,6 +326,7 @@ final class Database {
     func addEvent(title: String, eventDate: String, venue: String,
                   startTime: String, endTime: String, venueAddress: String,
                   clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
+        try LicenseManager.ensureCanCreateEvent() // version démo : seule la création de prestations peut être limitée
         let statement = try prepare("""
             INSERT INTO events(title, event_date, venue, start_time, end_time, venue_address,
                                client_id, total_amount, deposit, status)
