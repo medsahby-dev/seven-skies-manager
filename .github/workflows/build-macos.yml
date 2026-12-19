@@ -158,6 +158,45 @@ jobs:
           test "$LAUNCHES" = "1" && echo "OK   compteur d'utilisations de la démo : $LAUNCHES"
           cp "$DMG" ci-output/
 
+      - name: Installateurs .pkg (version complète et démo)
+        if: matrix.run_tests
+        run: |
+          mkdir -p ci-output/ecrans
+          exec > >(tee ci-output/build-pkg.log) 2>&1
+          bash Tools/make_pkg.sh --demo
+          bash Tools/make_pkg.sh
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "build/Seven Skies Manager.app/Contents/Info.plist")"
+          FULL="build/Seven-Skies-Manager-${VERSION}.pkg"
+          DEMO="build/Seven-Skies-Manager-${VERSION}-demo.pkg"
+          for p in "$FULL" "$DEMO"; do
+            test -f "$p" && echo "OK   $p — $(stat -f%z "$p") octets"
+            X="$(mktemp -d)/x"; pkgutil --expand "$p" "$X"
+            grep -q 'os-version min="12.0"' "$X/Distribution" && echo "OK   macOS 12 minimum déclaré"
+            grep -q 'hostArchitectures="x86_64,arm64"' "$X/Distribution" && echo "OK   Intel et Apple Silicon"
+            test -f "$X/Resources/LICENCE_FR.txt" && test -f "$X/Resources/welcome.html" && echo "OK   pages de l'assistant présentes"
+            test ! -d "$X/app.pkg/Scripts" && echo "OK   aucun script d'installation (données jamais touchées)"
+          done
+          # Capture de l'assistant d'installation (écran de bienvenue)
+          open -a Installer "$FULL"; sleep 8
+          screencapture -x ci-output/ecrans/ecran-installateur.png || echo "(capture indisponible)"
+          osascript -e 'tell application "Installer" to quit' 2>/dev/null || killall Installer 2>/dev/null || true
+          sleep 2
+          # Installation réelle sur le Mac de test, puis lancement depuis /Applications sur une base de démonstration
+          sudo installer -pkg "$FULL" -target / 
+          APP="/Applications/Seven Skies Manager.app"
+          test -d "$APP" && echo "OK   application installée dans /Applications"
+          lipo -archs "$APP/Contents/MacOS/SevenSkiesManager"
+          codesign --verify --verbose "$APP" && echo "OK   signature ad hoc intacte après installation"
+          pkgutil --pkg-info com.sevenskies.manager
+          RUN="$(mktemp -d)"
+          SEVEN_SKIES_DB_PATH="$RUN/test.sqlite" "$APP/Contents/MacOS/SevenSkiesManager" >/dev/null 2>&1 &
+          pid=$!
+          sleep 10
+          if kill -0 $pid 2>/dev/null; then echo "OK   application installée lancée"; else echo "ÉCHEC l'application installée s'est arrêtée"; exit 1; fi
+          screencapture -x ci-output/ecrans/ecran-apres-installation.png || true
+          kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+          cp "$FULL" "$DEMO" ci-output/
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -175,6 +214,7 @@ jobs:
           cp ci-output/*.png ci-output/*.log ci-output/*.sql "$DEST"/ 2>/dev/null || true
           cp ci-output/ecrans/*.png "$DEST"/ 2>/dev/null || true
           cp ci-output/*.dmg "$DEST"/ 2>/dev/null || true
+          cp ci-output/*.pkg "$DEST"/ 2>/dev/null || true
           cp build.log "$DEST"/ 2>/dev/null || true
           cd "$DEST"
           echo "Source : branche ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}" > LISEZMOI.txt
