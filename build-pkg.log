@@ -1,0 +1,41 @@
+Sources compilées : 35 fichiers
+Icône de l'application générée depuis le logo.
+Version de démonstration (SSM_DEMO).
+Compilation x86_64...
+Compilation arm64...
+Architectures : x86_64 arm64
+Signature ad hoc vérifiée.
+Application compilée : /Users/runner/work/seven-skies-manager/seven-skies-manager/build/Seven Skies Manager.app
+Installateur créé : build/Seven-Skies-Manager-0.11.0-demo.pkg (3.2M)
+Sources compilées : 35 fichiers
+Icône de l'application générée depuis le logo.
+Compilation x86_64...
+Compilation arm64...
+Architectures : x86_64 arm64
+Signature ad hoc vérifiée.
+Application compilée : /Users/runner/work/seven-skies-manager/seven-skies-manager/build/Seven Skies Manager.app
+Installateur créé : build/Seven-Skies-Manager-0.11.0.pkg (3.2M)
+OK   build/Seven-Skies-Manager-0.11.0.pkg — 3335527 octets
+OK   macOS 12 minimum déclaré
+OK   Intel et Apple Silicon
+OK   pages de l'assistant présentes
+OK   aucun script d'installation (données jamais touchées)
+OK   build/Seven-Skies-Manager-0.11.0-demo.pkg — 3335590 octets
+OK   macOS 12 minimum déclaré
+OK   Intel et Apple Silicon
+OK   pages de l'assistant présentes
+OK   aucun script d'installation (données jamais touchées)
+installer: Package name is Seven Skies Manager 0.11.0
+installer: Installing at base path /
+installer: The install was successful.
+OK   application installée dans /Applications
+x86_64 arm64
+/Applications/Seven Skies Manager.app: valid on disk
+/Applications/Seven Skies Manager.app: satisfies its Designated Requirement
+OK   signature ad hoc intacte après installation
+package-id: com.sevenskies.manager
+version: 0.11.0
+volume: /
+location: Applications
+install-time: 1797686162
+OK   application installée lancée
