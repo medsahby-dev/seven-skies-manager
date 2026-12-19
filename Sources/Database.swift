@@ -327,24 +327,39 @@ final class Database {
                   startTime: String, endTime: String, venueAddress: String,
                   clientID: Int?, totalAmount: Double, deposit: Double, status: String) throws {
         try LicenseManager.ensureCanCreateEvent() // version démo : seule la création de prestations peut être limitée
-        let statement = try prepare("""
-            INSERT INTO events(title, event_date, venue, start_time, end_time, venue_address,
-                               client_id, total_amount, deposit, status)
-            VALUES(?,?,?,?,?,?,?,?,?,?)
-            """)
-        defer { sqlite3_finalize(statement) }
-        bind(title, to: 1, in: statement)
-        bind(eventDate, to: 2, in: statement)
-        bind(venue, to: 3, in: statement)
-        bind(startTime, to: 4, in: statement)
-        bind(endTime, to: 5, in: statement)
-        bind(venueAddress, to: 6, in: statement)
-        if let clientID = clientID { sqlite3_bind_int(statement, 7, Int32(clientID)) }
-        else { sqlite3_bind_null(statement, 7) }
-        sqlite3_bind_double(statement, 8, totalAmount)
-        sqlite3_bind_double(statement, 9, deposit)
-        bind(status, to: 10, in: statement)
-        guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Création de la prestation impossible.") }
+        // Transaction : la prestation et l'encaissement de son acompte sont enregistrés ensemble ou pas du tout.
+        try execute("BEGIN IMMEDIATE TRANSACTION")
+        do {
+            let statement = try prepare("""
+                INSERT INTO events(title, event_date, venue, start_time, end_time, venue_address,
+                                   client_id, total_amount, deposit, status)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+                """)
+            bind(title, to: 1, in: statement)
+            bind(eventDate, to: 2, in: statement)
+            bind(venue, to: 3, in: statement)
+            bind(startTime, to: 4, in: statement)
+            bind(endTime, to: 5, in: statement)
+            bind(venueAddress, to: 6, in: statement)
+            if let clientID = clientID { sqlite3_bind_int(statement, 7, Int32(clientID)) }
+            else { sqlite3_bind_null(statement, 7) }
+            sqlite3_bind_double(statement, 8, totalAmount)
+            sqlite3_bind_double(statement, 9, deposit)
+            bind(status, to: 10, in: statement)
+            let result = sqlite3_step(statement)
+            sqlite3_finalize(statement)
+            guard result == SQLITE_DONE else { throw dbError("Création de la prestation impossible.") }
+            // L'acompte saisi à la création devient le premier encaissement de l'échéancier.
+            if deposit.isFinite && deposit > moneyEpsilon {
+                let eventID = Int(sqlite3_last_insert_rowid(db))
+                try insertClientPaymentRow(eventID: eventID, amount: deposit, method: "",
+                                           note: "Acompte à la réservation", paidOn: Database.isoDayKey(Date()))
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
     }
 
     func updateEvent(id: Int, title: String, eventDate: String, venue: String,
@@ -366,6 +381,20 @@ final class Database {
             }
             guard abs(deposit - currentDeposit) < 0.0001 else {
                 throw dbError(String(format: "Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (%.3f DT) ne peut plus être modifié ici.", currentDeposit))
+            }
+        }
+        // Avec un échéancier (encaissements ou échéances), l'acompte n'est modifiable que par les encaissements.
+        if try hasClientSchedule(eventID: id) {
+            let current = try prepare("SELECT deposit FROM events WHERE id = ?")
+            sqlite3_bind_int(current, 1, Int32(id))
+            guard sqlite3_step(current) == SQLITE_ROW else {
+                sqlite3_finalize(current)
+                throw dbError("Prestation introuvable.")
+            }
+            let currentDeposit = sqlite3_column_double(current, 0)
+            sqlite3_finalize(current)
+            guard abs(deposit - currentDeposit) < 0.0001 else {
+                throw dbError("L'acompte est géré par l'échéancier : utilisez Encaissements.")
             }
         }
         for assignedArtist in try eventArtistFees(eventID: id) {
