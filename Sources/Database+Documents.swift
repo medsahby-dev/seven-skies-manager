@@ -96,7 +96,9 @@ extension Database {
         sqlite3_bind_int(statement, 1, Int32(base.count + 1))
         bind(base + "%", to: 2, in: statement)
         guard sqlite3_step(statement) == SQLITE_ROW else { throw dbError("Numérotation du document impossible.") }
-        let last = Int(sqlite3_column_int(statement, 0))
+        // Après une remise à zéro de la base, la numérotation reprend au dernier numéro archivé (app_meta).
+        let archivedLast = (try? metaValue("doc_last_" + base)).flatMap { $0 }.flatMap { Int($0) } ?? 0
+        let last = max(Int(sqlite3_column_int(statement, 0)), archivedLast)
         return base + String(format: "%04d", last + 1)
     }
 

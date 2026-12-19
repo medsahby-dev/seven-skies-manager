@@ -26,6 +26,7 @@ struct SettingsView: View {
                 OrganizationSettingsCard()
                 dataCard
                 LicenseCardView()
+                ResetDatabaseCard()
                 aboutCard
             }
             .padding(2)

@@ -302,6 +302,9 @@ struct MainView: View {
         .tint(SSTheme.accent)
         .foregroundColor(SSTheme.textPrimary)
         .environment(\.colorScheme, .light)
+        .onReceive(NotificationCenter.default.publisher(for: .ssmDatabaseDidReset)) { _ in
+            refreshToken = UUID()
+        }
         .onAppear {
             licence.refresh()
             // Version de démonstration : conditions d'utilisation à accepter une fois, au premier lancement.

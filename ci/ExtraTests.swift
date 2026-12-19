@@ -9,5 +9,6 @@ extension RegressionTests {
         testsDocuments(path: path)
         testsLicence(path: path)
         testsDashboard(path: path)
+        testsReset(path: path)   // toujours en dernier : vide la base de démonstration
     }
 }
