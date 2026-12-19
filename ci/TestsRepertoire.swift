@@ -59,7 +59,7 @@ extension RegressionTests {
             expectThrows("suppression refusée pour un morceau au programme") { try db.deleteSong(id: c) }
             check(try db.songs(search: "Danse finale").count == 1, "morceau conservé après le refus")
             try db.setSongArchived(id: c, archived: true)
-            check(try db.songs(search: "Danse finale").isEmpty && try db.songs(search: "Danse finale", includeArchived: true).count == 1,
+            check(try db.songs(search: "Danse finale").isEmpty && db.songs(search: "Danse finale", includeArchived: true).count == 1,
                   "morceau archivé masqué, visible avec les archivés")
             check(try db.setlist(eventID: eventID).count == 3, "archivage : le programme reste intact")
             expectThrows("morceau archivé non ajoutable au programme") { try db.addToSetlist(eventID: eventID, songID: c) }
