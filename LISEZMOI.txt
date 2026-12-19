@@ -1,0 +1,1 @@
+Source : branche mod-licence, commit cffc640a542e071ed449ee3088a92550b7d1a0cb
