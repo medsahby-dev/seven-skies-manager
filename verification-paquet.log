@@ -1,0 +1,9 @@
+OK   AppIcon.icns présent (611980 octets)
+OK   CFBundleIconFile = AppIcon
+build/Seven Skies Manager.app: valid on disk
+build/Seven Skies Manager.app: satisfies its Designated Requirement
+Identifier=com.sevenskies.manager
+Format=app bundle with Mach-O thin (x86_64)
+Signature=adhoc
+TeamIdentifier=not set
+OK   signature ad hoc vérifiée

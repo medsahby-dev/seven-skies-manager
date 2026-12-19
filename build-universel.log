@@ -1,0 +1,13 @@
+Sources compilées : 22 fichiers
+Icône de l'application générée depuis le logo.
+Compilation x86_64...
+Compilation arm64...
+Architectures : x86_64 arm64
+Signature ad hoc vérifiée.
+Application compilée : /Users/runner/work/seven-skies-manager/seven-skies-manager/build/Seven Skies Manager.app
+Architectures : x86_64 arm64
+OK   x86_64 : minos 12.0
+OK   arm64 : minos 12.0
+build/Seven Skies Manager.app: valid on disk
+build/Seven Skies Manager.app: satisfies its Designated Requirement
+OK   signature ad hoc (universel)
