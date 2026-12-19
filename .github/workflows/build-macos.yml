@@ -101,6 +101,63 @@ jobs:
           echo "OK   signature ad hoc (universel)"
           ditto -c -k --keepParent "build/Seven Skies Manager.app" ci-output/Seven-Skies-Manager-universel.zip
 
+      - name: Outils de licence de l'éditeur (paire de clés, clé client, vérification)
+        if: matrix.run_tests
+        run: |
+          ROOT="$PWD"
+          T="$(mktemp -d)"
+          mkdir -p "$T/home" "$T/proj/Sources" "$T/proj/Tools"
+          cp Tools/licence-keygen.swift Tools/licence-make.swift "$T/proj/Tools/"
+          cd "$T/proj"
+          HOME="$T/home" swift Tools/licence-keygen.swift
+          test "$(stat -f%Lp "$T/home/SevenSkiesLicence/private_key.txt")" = "600" && echo "OK   clé privée en 600"
+          if HOME="$T/home" swift Tools/licence-keygen.swift; then echo "ÉCHEC clé privée écrasée"; exit 1; else echo "OK   refus d'écraser une clé privée existante"; fi
+          KEY="$(HOME="$T/home" swift Tools/licence-make.swift "Client CI" "ci@example.com")"
+          echo "Clé produite (${#KEY} caractères)"
+          printf 'import Foundation\nlet key = CommandLine.arguments[1]\ndo { let p = try LicenseCore.verify(key: key, publicKeyBase64: licensePublicKeyBase64); print("OK   clé client valide pour " + p.n) } catch { print("ÉCHEC \\(error)"); exit(1) }\nlet bad = String(key.dropLast(2)) + (key.hasSuffix("AA") ? "BB" : "AA")\nif (try? LicenseCore.verify(key: bad, publicKeyBase64: licensePublicKeyBase64)) != nil { print("ÉCHEC clé altérée acceptée"); exit(1) } else { print("OK   clé altérée refusée") }\n' > main.swift
+          swiftc main.swift "$ROOT/Sources/License.swift" Sources/LicensePublicKey.swift -o verifier
+          ./verifier "$KEY"
+
+      - name: Version de démonstration (.dmg)
+        if: matrix.run_tests
+        run: |
+          mkdir -p ci-output/ecrans
+          exec > >(tee ci-output/build-demo.log) 2>&1
+          bash Tools/make_dmg.sh
+          DMG="$(ls build/Seven-Skies-Manager-*-demo.dmg)"
+          echo "DMG : $DMG — $(stat -f%z "$DMG") octets"
+          MNT="$(mktemp -d)"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >/dev/null
+          APP="$MNT/Seven Skies Manager.app"
+          BIN="$APP/Contents/MacOS/SevenSkiesManager"
+          test -d "$APP" && echo "OK   application présente"
+          test -L "$MNT/Applications" && echo "OK   raccourci Applications"
+          test -f "$MNT/LICENCE_FR.txt" && test -f "$MNT/LISEZMOI.txt" && echo "OK   licence et notice présentes"
+          test -f "$APP/Contents/Resources/LICENCE_FR.txt" && echo "OK   licence intégrée à l'application"
+          ARCHS="$(lipo -archs "$BIN")"; echo "Architectures : $ARCHS"
+          echo "$ARCHS" | grep -qw x86_64
+          echo "$ARCHS" | grep -qw arm64
+          for arch in x86_64 arm64; do
+            otool -arch "$arch" -l "$BIN" | grep -A4 LC_BUILD_VERSION | grep -q "minos 12.0" || { echo "ÉCHEC $arch : minos"; exit 1; }
+            echo "OK   $arch : minos 12.0"
+          done
+          codesign --verify --verbose "$APP"
+          echo "OK   signature ad hoc"
+          RUN="$(mktemp -d)"
+          ditto "$APP" "$RUN/Seven Skies Manager.app"
+          hdiutil detach "$MNT" >/dev/null
+          DB="$RUN/demo.sqlite"
+          SEVEN_SKIES_DB_PATH="$DB" "$RUN/Seven Skies Manager.app/Contents/MacOS/SevenSkiesManager" >/dev/null 2>&1 &
+          pid=$!
+          sleep 10
+          if kill -0 $pid 2>/dev/null; then echo "OK   version démo lancée"; else echo "ÉCHEC la version démo s'est arrêtée"; exit 1; fi
+          screencapture -x ci-output/ecrans/ecran-demo.png || echo "(capture indisponible)"
+          kill $pid 2>/dev/null || true
+          wait $pid 2>/dev/null || true
+          LAUNCHES="$(sqlite3 "$DB" "SELECT value FROM app_meta WHERE key='demo_launches'")"
+          test "$LAUNCHES" = "1" && echo "OK   compteur d'utilisations de la démo : $LAUNCHES"
+          cp "$DMG" ci-output/
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -117,6 +174,7 @@ jobs:
           DEST="$(mktemp -d)"
           cp ci-output/*.png ci-output/*.log ci-output/*.sql "$DEST"/ 2>/dev/null || true
           cp ci-output/ecrans/*.png "$DEST"/ 2>/dev/null || true
+          cp ci-output/*.dmg "$DEST"/ 2>/dev/null || true
           cp build.log "$DEST"/ 2>/dev/null || true
           cd "$DEST"
           echo "Source : branche ${GITHUB_REF_NAME}, commit ${GITHUB_SHA}" > LISEZMOI.txt
