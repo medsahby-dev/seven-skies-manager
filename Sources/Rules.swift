@@ -54,6 +54,10 @@ func isValidISODate(_ raw: String) -> Bool {
 
 // Règle de rémunération retenue (option A) : un versement peut dépasser le montant convenu.
 // Le dépassement est confirmé explicitement, enregistré avec le statut "overpaid" et affiché comme trop-perçu.
+// Montants en dinars tunisiens : 3 décimales (millimes), ex. 1250.500 DT.
+// Un écart inférieur à un demi-millime est considéré comme nul (arrondis de calcul).
+let moneyEpsilon = 0.0005
+
 let remunerationTolerance = 0.0001
 
 func remunerationStatus(paid: Double, agreed: Double) -> String {

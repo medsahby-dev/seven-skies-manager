@@ -47,7 +47,7 @@ struct EventsView: View {
                                     Text(event.clientName.isEmpty ? "Client non précisé" : event.clientName)
                                         .foregroundColor(SSTheme.textPrimary)
                                     Spacer()
-                                    Text(String(format: "Total %.2f DT  •  Acompte %.2f DT  •  Solde %.2f DT",
+                                    Text(String(format: "Total %.3f DT  •  Acompte %.3f DT  •  Solde %.3f DT",
                                                 event.totalAmount, event.deposit, event.balance))
                                         .font(.caption.monospacedDigit()).foregroundColor(SSTheme.textSecondary)
                                 }
@@ -197,7 +197,7 @@ struct EventDetailView: View {
     private func metric(_ title: String, _ value: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            Text(String(format: "%.2f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(String(format: "%.3f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(11)
         .background(SSTheme.accentSoft).clipShape(RoundedRectangle(cornerRadius: 9))
@@ -248,8 +248,8 @@ struct EventEditForm: View {
         _end = State(initialValue: event.endTime)
         _address = State(initialValue: event.venueAddress)
         _clientID = State(initialValue: event.clientID ?? -1)
-        _total = State(initialValue: String(format: "%.2f", event.totalAmount))
-        _deposit = State(initialValue: String(format: "%.2f", event.deposit))
+        _total = State(initialValue: String(format: "%.3f", event.totalAmount))
+        _deposit = State(initialValue: String(format: "%.3f", event.deposit))
         _status = State(initialValue: event.status)
     }
 

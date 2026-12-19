@@ -184,7 +184,7 @@ struct FinanceEventRow: View {
                 .font(.headline)
                 .foregroundColor(SSTheme.textPrimary)
             Spacer()
-            Text(String(format: "%.2f DT", event.totalAmount))
+            Text(String(format: "%.3f DT", event.totalAmount))
                 .font(.headline.monospacedDigit())
                 .foregroundColor(SSTheme.textPrimary)
         }
@@ -192,11 +192,11 @@ struct FinanceEventRow: View {
 
     private var amountsLine: some View {
         HStack {
-            Text(String(format: "Acompte conservé %.2f DT", event.deposit))
+            Text(String(format: "Acompte conservé %.3f DT", event.deposit))
             Text("•")
-            Text(String(format: "Solde %.2f DT", event.balance))
+            Text(String(format: "Solde %.3f DT", event.balance))
             Spacer()
-            Text(String(format: "Charges %.2f DT", totalCosts))
+            Text(String(format: "Charges %.3f DT", totalCosts))
         }
         .font(.caption.monospacedDigit())
         .foregroundColor(SSTheme.textSecondary)
@@ -204,11 +204,11 @@ struct FinanceEventRow: View {
 
     private var refundLine: some View {
         HStack {
-            Text(String(format: "Remboursé : %.2f DT", refundedTotal))
+            Text(String(format: "Remboursé : %.3f DT", refundedTotal))
                 .font(.caption)
                 .foregroundColor(SSTheme.textSecondary)
             Spacer()
-            if event.deposit > 0.009 {
+            if event.deposit > moneyEpsilon {
                 Button(action: onRefund) {
                     Label("Enregistrer un remboursement", systemImage: "arrow.uturn.backward")
                 }
@@ -227,7 +227,7 @@ struct FinanceEventRow: View {
         ForEach(refunds) { refund in
             HStack {
                 Text(refund.refundDate)
-                Text(String(format: "• %.2f DT", refund.amount))
+                Text(String(format: "• %.3f DT", refund.amount))
                 if !refund.note.isEmpty {
                     Text("• " + refund.note).lineLimit(1)
                 }
@@ -250,18 +250,18 @@ struct RefundFormView: View {
     init(event: MusicEvent, onSave: @escaping (Double, String) throws -> Void) {
         self.event = event
         self.onSave = onSave
-        _amountText = State(initialValue: String(format: "%.2f", event.deposit))
+        _amountText = State(initialValue: String(format: "%.3f", event.deposit))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Enregistrer un remboursement").font(.title2.bold())
             Text(event.title).font(.headline)
-            Text("\(event.eventDate) • Acompte disponible : \(String(format: "%.2f", event.deposit)) DT")
+            Text("\(event.eventDate) • Acompte disponible : \(String(format: "%.3f", event.deposit)) DT")
                 .font(.caption).foregroundColor(SSTheme.textSecondary)
 
             Text("Montant remboursé (DT)").font(.caption.bold())
-            TextField("Ex. 500.00", text: $amountText)
+            TextField("Ex. 500,000", text: $amountText)
 
             Text("Motif / référence (facultatif)").font(.caption.bold())
             TextField("Virement, espèces, référence…", text: $note)
@@ -289,7 +289,7 @@ struct RefundFormView: View {
             return
         }
         guard amount <= event.deposit + 0.0001 else {
-            errorMessage = String(format: "Le montant ne peut pas dépasser %.2f DT.", event.deposit)
+            errorMessage = String(format: "Le montant ne peut pas dépasser %.3f DT.", event.deposit)
             return
         }
         do {

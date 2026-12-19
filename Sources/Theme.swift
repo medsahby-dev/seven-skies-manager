@@ -288,12 +288,12 @@ struct SSOverpaymentNotice: View {
     var detail: String = "Le versement sera accepté après confirmation et apparaîtra comme trop-perçu."
 
     var body: some View {
-        if excess > 0.009 {
+        if excess > moneyEpsilon {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundColor(SSTheme.warning)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "Trop-perçu : %.2f DT", excess))
+                    Text(String(format: "Trop-perçu : %.3f DT", excess))
                         .font(.callout.weight(.semibold))
                         .foregroundColor(SSTheme.warning)
                     Text(detail)
@@ -347,7 +347,7 @@ struct FinanceMetric: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            Text(String(format: "%.2f DT", value))
+            Text(String(format: "%.3f DT", value))
                 .font(.system(size: 19, weight: .bold, design: .rounded))
                 .monospacedDigit().foregroundColor(tint)
         }

@@ -15,7 +15,7 @@ struct RemunerationView: View {
     private var totalRemaining: Double { rows.reduce(0) { $0 + $1.remaining } }
     // Trop-perçus (option A) : affichés à part, jamais déduits en silence du reste à payer des autres personnes.
     private var totalOverpaid: Double { rows.reduce(0) { $0 + $1.overpayment } }
-    private var overpaidCount: Int { rows.filter { $0.overpayment > 0.009 }.count }
+    private var overpaidCount: Int { rows.filter { $0.overpayment > moneyEpsilon }.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -28,9 +28,9 @@ struct RemunerationView: View {
                 Spacer()
                 Button("Paiement groupé") { showBatchPayment = true }
                     .buttonStyle(.borderedProminent).tint(SSTheme.accent)
-                    .disabled(!rows.contains(where: { $0.remaining > 0.009 }))
+                    .disabled(!rows.contains(where: { $0.remaining > moneyEpsilon }))
                     .sheet(isPresented: $showBatchPayment, onDismiss: reload) {
-                        RemunerationBatchPaymentForm(records: rows.filter { $0.remaining > 0.009 }) { items in
+                        RemunerationBatchPaymentForm(records: rows.filter { $0.remaining > moneyEpsilon }) { items in
                             try Database.shared.recordRemunerationBatchPayments(items)
                         }
                         .ssModalSurface()
@@ -42,8 +42,8 @@ struct RemunerationView: View {
                 FinanceMetric(title: "Total déjà payé", value: totalPaid, tint: SSTheme.success)
                 FinanceMetric(title: "Reste à payer", value: totalRemaining, tint: SSTheme.warning)
             }
-            if totalOverpaid > 0.009 {
-                Label(String(format: "Trop-perçus enregistrés : %.2f DT (%ld rémunération(s)). Ils sont inclus dans « Total déjà payé » et ne réduisent pas le reste à payer.",
+            if totalOverpaid > moneyEpsilon {
+                Label(String(format: "Trop-perçus enregistrés : %.3f DT (%ld rémunération(s)). Ils sont inclus dans « Total déjà payé » et ne réduisent pas le reste à payer.",
                              totalOverpaid, overpaidCount),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
@@ -96,24 +96,24 @@ struct RemunerationView: View {
                     .font(.system(size: 9, weight: .bold)).foregroundColor(SSTheme.accent)
             }
             HStack {
-                Text(String(format: "Convenu %.2f DT", item.agreedFee))
+                Text(String(format: "Convenu %.3f DT", item.agreedFee))
                 Text("•")
-                Text(String(format: "Payé %.2f DT", item.paidAmount))
+                Text(String(format: "Payé %.3f DT", item.paidAmount))
                 Text("•")
-                if item.overpayment > 0.009 {
-                    Text(String(format: "Trop-perçu %.2f DT", item.overpayment))
+                if item.overpayment > moneyEpsilon {
+                    Text(String(format: "Trop-perçu %.3f DT", item.overpayment))
                         .foregroundColor(SSTheme.warning)
                 } else {
-                    Text(String(format: "Reste %.2f DT", item.remaining))
-                        .foregroundColor(item.remaining > 0.009 ? SSTheme.warning : SSTheme.success)
+                    Text(String(format: "Reste %.3f DT", item.remaining))
+                        .foregroundColor(item.remaining > moneyEpsilon ? SSTheme.warning : SSTheme.success)
                 }
                 Spacer()
                 Button("Historique") { historyRecord = item }
                     .buttonStyle(.bordered).controlSize(.small)
-                if item.remaining > 0.009 {
+                if item.remaining > moneyEpsilon {
                     Button("Enregistrer un versement") { selectedRecord = item }
                         .buttonStyle(.borderedProminent).tint(SSTheme.accent)
-                } else if item.overpayment > 0.009 {
+                } else if item.overpayment > moneyEpsilon {
                     Label("Trop-perçu", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundColor(SSTheme.warning)
                 } else {
@@ -173,7 +173,7 @@ struct RemunerationBatchPaymentForm: View {
         guard let value = enteredAmount(for: record) else { return 0 }
         return max(0, value - record.remaining)
     }
-    private var overpaidLines: [RemunerationRecord] { records.filter { excess(for: $0) > 0.009 } }
+    private var overpaidLines: [RemunerationRecord] { records.filter { excess(for: $0) > moneyEpsilon } }
     private var totalExcess: Double { records.reduce(0) { $0 + excess(for: $1) } }
 
     var body: some View {
@@ -192,7 +192,7 @@ struct RemunerationBatchPaymentForm: View {
                                         .font(.caption).foregroundColor(SSTheme.textSecondary)
                                 }
                                 Spacer()
-                                Text(String(format: "Solde %.2f DT", record.remaining))
+                                Text(String(format: "Solde %.3f DT", record.remaining))
                                     .font(.caption.monospacedDigit()).foregroundColor(SSTheme.warning)
                             }
                             TextField("Montant à verser (DT)", text: amountBinding(for: record))
@@ -207,7 +207,7 @@ struct RemunerationBatchPaymentForm: View {
                 Text(errorMessage).font(.caption).foregroundColor(SSTheme.danger)
             }
             HStack {
-                Text("Total à verser : \(String(format: "%.2f", payments.reduce(0) { $0 + $1.amount })) DT")
+                Text("Total à verser : \(String(format: "%.3f", payments.reduce(0) { $0 + $1.amount })) DT")
                     .font(.subheadline.bold())
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
@@ -222,7 +222,7 @@ struct RemunerationBatchPaymentForm: View {
             Button("Corriger les montants", role: .cancel) {}
         } message: {
             Text("\(overpaidLines.count) versement(s) dépassent le reste à payer, pour un trop-perçu total de "
-                 + String(format: "%.2f DT", totalExcess)
+                 + String(format: "%.3f DT", totalExcess)
                  + " : " + overpaidLines.map { $0.personName }.joined(separator: ", ") + ".")
         }
         .onAppear {
@@ -278,16 +278,16 @@ struct RemunerationHistoryView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Total enregistré").font(.caption).foregroundColor(SSTheme.textSecondary)
-                    Text(String(format: "%.2f DT", historyTotal)).font(.title3.bold())
+                    Text(String(format: "%.3f DT", historyTotal)).font(.title3.bold())
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
                     Text("Cachet convenu").font(.caption).foregroundColor(SSTheme.textSecondary)
-                    Text(String(format: "%.2f DT", record.agreedFee)).font(.title3.bold())
+                    Text(String(format: "%.3f DT", record.agreedFee)).font(.title3.bold())
                 }
             }
-            if currentOverpayment > 0.009 {
-                Label(String(format: "Trop-perçu : %.2f DT versés au-delà du montant convenu.", currentOverpayment),
+            if currentOverpayment > moneyEpsilon {
+                Label(String(format: "Trop-perçu : %.3f DT versés au-delà du montant convenu.", currentOverpayment),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
             }
@@ -310,7 +310,7 @@ struct RemunerationHistoryView: View {
                                     Text(entry.paidAt).font(.caption).foregroundColor(SSTheme.textSecondary)
                                 }
                                 Spacer()
-                                Text(String(format: "%.2f DT", entry.amount))
+                                Text(String(format: "%.3f DT", entry.amount))
                                     .font(.subheadline.monospacedDigit().bold())
                             }
                             .padding(11)
@@ -383,7 +383,7 @@ struct RemunerationCorrectionForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Corriger un versement — \(personName)").font(.title2.bold())
-            Text(String(format: "Déjà payé : %.2f DT • Montant convenu : %.2f DT", currentPaid, agreedFee))
+            Text(String(format: "Déjà payé : %.3f DT • Montant convenu : %.3f DT", currentPaid, agreedFee))
                 .foregroundColor(SSTheme.textSecondary)
             TextField("Montant de la correction (DT), ex. -50 pour retirer 50", text: $amountText)
             TextField("Motif de la correction *", text: $note)
@@ -391,13 +391,13 @@ struct RemunerationCorrectionForm: View {
                 .font(.caption).foregroundColor(SSTheme.textSecondary)
             if let paid = resultingPaid {
                 if paid < -0.0001 {
-                    Text(String(format: "Impossible : le montant payé deviendrait négatif (%.2f DT).", paid))
+                    Text(String(format: "Impossible : le montant payé deviendrait négatif (%.3f DT).", paid))
                         .font(.caption).foregroundColor(SSTheme.danger)
                 } else {
-                    Text(String(format: "Après correction : payé %.2f DT, ", paid)
-                         + (paid > agreedFee + 0.009
-                                ? String(format: "trop-perçu %.2f DT", paid - agreedFee)
-                                : String(format: "reste à payer %.2f DT", max(0, agreedFee - paid))))
+                    Text(String(format: "Après correction : payé %.3f DT, ", paid)
+                         + (paid > agreedFee + moneyEpsilon
+                                ? String(format: "trop-perçu %.3f DT", paid - agreedFee)
+                                : String(format: "reste à payer %.3f DT", max(0, agreedFee - paid))))
                         .font(.callout.weight(.semibold))
                 }
             } else if !amountText.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -420,7 +420,7 @@ struct RemunerationCorrectionForm: View {
             Button("Enregistrer") { save() }
             Button("Annuler", role: .cancel) {}
         } message: {
-            Text(String(format: "Correction de %+.2f DT pour ", amount ?? 0)
+            Text(String(format: "Correction de %+.3f DT pour ", amount ?? 0)
                  + personName + ". Elle restera visible dans l'historique.")
         }
     }
@@ -461,9 +461,9 @@ struct RemunerationPaymentForm: View {
             Text("Versement — \(record.personName)").font(.title2.bold())
             Text("\(record.eventTitle) • \(record.eventDate)")
                 .font(.caption).foregroundColor(SSTheme.textSecondary)
-            Text(String(format: "Montant convenu : %.2f DT", record.agreedFee))
-            Text(String(format: "Déjà payé : %.2f DT", record.paidAmount))
-            Text(String(format: "Reste à payer : %.2f DT", record.remaining))
+            Text(String(format: "Montant convenu : %.3f DT", record.agreedFee))
+            Text(String(format: "Déjà payé : %.3f DT", record.paidAmount))
+            Text(String(format: "Reste à payer : %.3f DT", record.remaining))
                 .fontWeight(.semibold).foregroundColor(SSTheme.warning)
             TextField("Montant versé maintenant (DT)", text: $amountText)
             TextField("Note / mode de paiement (facultatif)", text: $note)
@@ -485,9 +485,9 @@ struct RemunerationPaymentForm: View {
             Button("Enregistrer le trop-perçu") { commit() }
             Button("Corriger le montant", role: .cancel) {}
         } message: {
-            Text(String(format: "Ce versement dépasse le reste à payer de %.2f DT. L'excédent sera enregistré comme trop-perçu.", excess))
+            Text(String(format: "Ce versement dépasse le reste à payer de %.3f DT. L'excédent sera enregistré comme trop-perçu.", excess))
         }
-        .onAppear { amountText = String(format: "%.2f", record.remaining) }
+        .onAppear { amountText = String(format: "%.3f", record.remaining) }
     }
 
     private func save() {
@@ -495,7 +495,7 @@ struct RemunerationPaymentForm: View {
             errorMessage = "Saisissez un montant valide, supérieur à zéro."
             return
         }
-        if excess > 0.009 {
+        if excess > moneyEpsilon {
             confirmingOverpayment = true
         } else {
             commit()

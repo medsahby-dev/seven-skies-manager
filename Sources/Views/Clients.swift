@@ -183,11 +183,11 @@ struct ClientDetailView: View {
                                     .font(.caption)
                                     .foregroundColor(SSTheme.textSecondary)
                                 HStack {
-                                    Text(String(format: "Total %.2f DT", event.totalAmount))
+                                    Text(String(format: "Total %.3f DT", event.totalAmount))
                                     Spacer()
-                                    Text(String(format: "Acompte %.2f DT", event.deposit))
+                                    Text(String(format: "Acompte %.3f DT", event.deposit))
                                     Spacer()
-                                    Text(String(format: "Solde %.2f DT", event.balance))
+                                    Text(String(format: "Solde %.3f DT", event.balance))
                                 }
                                 .font(.caption.monospacedDigit())
                                 .foregroundColor(SSTheme.textPrimary)
@@ -226,7 +226,7 @@ struct ClientDetailView: View {
     private func clientMetric(_ title: String, value: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            Text(String(format: "%.2f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(String(format: "%.3f DT", value)).font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(11)

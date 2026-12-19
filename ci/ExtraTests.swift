@@ -5,5 +5,8 @@ extension RegressionTests {
         lot5(path: path)
         lot6(path: path)
         lot7(path: path)
+        testsRepertoire(path: path)
+        testsDocuments(path: path)
+        testsLicence(path: path)
     }
 }

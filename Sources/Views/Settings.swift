@@ -96,7 +96,7 @@ struct SettingsView: View {
     private var aboutCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("À propos", systemImage: "info.circle").font(.headline)
-            Text("Seven Skies Manager — Version 0.9.2")
+            Text("Seven Skies Manager — Version 0.10.0")
             Text("Application locale : les données restent sur ce Mac.")
                 .font(.caption).foregroundColor(SSTheme.textSecondary)
             Text("Développé par Mohamed Sahby Mouakhar")

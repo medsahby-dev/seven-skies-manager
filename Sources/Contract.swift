@@ -43,9 +43,9 @@ enum ContractDocument {
         \(client)
 
         CONDITIONS FINANCIÈRES
-        Montant total : \(String(format: "%.2f DT", event.totalAmount))
-        Acompte reçu : \(String(format: "%.2f DT", event.deposit))
-        Solde restant : \(String(format: "%.2f DT", event.balance))
+        Montant total : \(String(format: "%.3f DT", event.totalAmount))
+        Acompte reçu : \(String(format: "%.3f DT", event.deposit))
+        Solde restant : \(String(format: "%.3f DT", event.balance))
 
         Statut : \(status)
 

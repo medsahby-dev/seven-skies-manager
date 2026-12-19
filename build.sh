@@ -52,8 +52,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Seven Skies Manager</string>
 <key>CFBundleDisplayName</key><string>Seven Skies Manager</string>
 <key>CFBundleIdentifier</key><string>com.sevenskies.manager</string>
-<key>CFBundleVersion</key><string>0.9.2</string>
-<key>CFBundleShortVersionString</key><string>0.9.2</string>
+<key>CFBundleVersion</key><string>0.10.0</string>
+<key>CFBundleShortVersionString</key><string>0.10.0</string>
 <key>CFBundleExecutable</key><string>SevenSkiesManager</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>

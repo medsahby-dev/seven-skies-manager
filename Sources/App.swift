@@ -281,6 +281,8 @@ struct MainView: View {
                     case .finances: FinanceView()
                     case .remunerations: RemunerationView()
                     case .settings: SettingsView()
+                    case .music: RepertoireView()
+                    case .documents: DocumentsView()
                     default: PlaceholderView(title: selection.rawValue)
                     }
                 }
@@ -351,14 +353,14 @@ struct MainView: View {
             .frame(maxHeight: .infinity)
             if Database.shared.isUsingCustomDatabasePath {
                 // Base de test signalée sur la ligne de version : aucune hauteur ajoutée à la barre latérale.
-                Label("Version 0.9.2 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
+                Label("Version 0.10.0 • BASE DE TEST", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
                     .lineLimit(1)
                     .padding(.bottom, 12)
                     .help("Base ouverte : \(Database.shared.databasePath)")
             } else {
-                Text("Version 0.9.2 • Local").font(.system(size: 10))
+                Text("Version 0.10.0 • Local").font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.55)).padding(.bottom, 12)
             }
         }

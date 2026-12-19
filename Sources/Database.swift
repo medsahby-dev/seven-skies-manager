@@ -7,7 +7,8 @@ let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class Database {
     static let shared = Database()
-    private var db: OpaquePointer?
+    // Accessibles aux extensions des modules (Database+*.swift) ; la connexion ne se modifie que dans ce fichier.
+    private(set) var db: OpaquePointer?
     private init() {}
 
     /// Variable d'environnement permettant d'ouvrir une base de test.
@@ -228,14 +229,17 @@ final class Database {
             CREATE INDEX IF NOT EXISTS idx_remuneration_corrections_source
                 ON remuneration_corrections(source, source_id);
         """)
+
+        // Migrations additives des modules ajoutés en 0.10 (voir Database+Modules.swift).
+        try runModuleMigrations()
     }
 
-    private func dbError(_ message: String) -> NSError {
+    func dbError(_ message: String) -> NSError {
         NSError(domain: "SevenSkiesDatabase", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: message])
     }
 
-    private func execute(_ sql: String) throws {
+    func execute(_ sql: String) throws {
         var error: UnsafeMutablePointer<Int8>?
         guard sqlite3_exec(db, sql, nil, nil, &error) == SQLITE_OK else {
             let message = error.map { String(cString: $0) } ?? "Erreur SQLite"
@@ -244,7 +248,7 @@ final class Database {
         }
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
+    func prepare(_ sql: String) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
               let statement = statement else { throw dbError("Préparation SQL impossible.") }
@@ -360,7 +364,7 @@ final class Database {
                 throw dbError("Cette prestation a déjà fait l'objet d'un remboursement : elle doit rester annulée.")
             }
             guard abs(deposit - currentDeposit) < 0.0001 else {
-                throw dbError(String(format: "Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (%.2f DT) ne peut plus être modifié ici.", currentDeposit))
+                throw dbError(String(format: "Cette prestation a déjà fait l'objet d'un remboursement : l'acompte (%.3f DT) ne peut plus être modifié ici.", currentDeposit))
             }
         }
         for assignedArtist in try eventArtistFees(eventID: id) {
@@ -455,7 +459,7 @@ final class Database {
                 throw dbError("Un remboursement ne peut être enregistré que pour une prestation annulée.")
             }
             guard amount <= available + 0.0001 else {
-                throw dbError(String(format: "Le remboursement dépasse l'acompte disponible de %.2f DT.", available))
+                throw dbError(String(format: "Le remboursement dépasse l'acompte disponible de %.3f DT.", available))
             }
 
             let update = try prepare("UPDATE events SET deposit = MAX(0, deposit - ?) WHERE id = ?")
@@ -1068,7 +1072,7 @@ final class Database {
 
             let newPaid = oldPaid + amount
             guard newPaid >= -remunerationTolerance else {
-                throw dbError(String(format: "Correction impossible : le montant payé deviendrait négatif (déjà payé : %.2f DT).", oldPaid))
+                throw dbError(String(format: "Correction impossible : le montant payé deviendrait négatif (déjà payé : %.3f DT).", oldPaid))
             }
             let storedPaid = max(0, newPaid)
 
@@ -1334,12 +1338,12 @@ final class Database {
         guard sqlite3_step(statement) == SQLITE_DONE else { throw dbError("Modification du client impossible.") }
     }
 
-    private func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
+    func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(statement, index, (value as NSString).utf8String, -1, transient)
     }
 
-    private func string(_ statement: OpaquePointer, _ column: Int32) -> String {
+    func string(_ statement: OpaquePointer, _ column: Int32) -> String {
         guard let value = sqlite3_column_text(statement, column) else { return "" }
         return String(cString: value)
     }

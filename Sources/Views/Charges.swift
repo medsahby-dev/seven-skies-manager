@@ -74,7 +74,7 @@ struct EventChargesView: View {
                                         .font(.caption).foregroundColor(.secondary)
                                 }
                                 Spacer()
-                                Text(String(format: "%.2f DT", item.amount))
+                                Text(String(format: "%.3f DT", item.amount))
                                 deleteButton(.expense(item))
                             }
                         }
@@ -88,11 +88,11 @@ struct EventChargesView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.artistName).font(.headline)
-                                    Text(String(format: "Convenu %.2f DT • Payé %.2f DT • Reste %.2f DT",
+                                    Text(String(format: "Convenu %.3f DT • Payé %.3f DT • Reste %.3f DT",
                                                 item.agreedFee, item.paidAmount, item.remaining))
                                         .font(.caption).foregroundColor(.secondary)
-                                    if item.overpayment > 0.009 {
-                                        Label(String(format: "Trop-perçu %.2f DT", item.overpayment),
+                                    if item.overpayment > moneyEpsilon {
+                                        Label(String(format: "Trop-perçu %.3f DT", item.overpayment),
                                               systemImage: "exclamationmark.triangle.fill")
                                             .font(.caption.weight(.semibold))
                                             .foregroundColor(SSTheme.warning)
@@ -120,10 +120,10 @@ struct EventChargesView: View {
                                     Text([item.role, item.staffType == "permanent" ? "Permanent" : "Occasionnel"]
                                             .filter { !$0.isEmpty }.joined(separator: " • "))
                                         .font(.caption).foregroundColor(.secondary)
-                                    Text(String(format: "Convenu %.2f DT • Payé %.2f DT", item.agreedFee, item.paidAmount))
+                                    Text(String(format: "Convenu %.3f DT • Payé %.3f DT", item.agreedFee, item.paidAmount))
                                         .font(.caption).foregroundColor(.secondary)
-                                    if item.overpayment > 0.009 {
-                                        Label(String(format: "Trop-perçu %.2f DT", item.overpayment),
+                                    if item.overpayment > moneyEpsilon {
+                                        Label(String(format: "Trop-perçu %.3f DT", item.overpayment),
                                               systemImage: "exclamationmark.triangle.fill")
                                             .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
                                     }
@@ -147,31 +147,31 @@ struct EventChargesView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.equipment).font(.headline)
-                                    Text(item.supplier + String(format: " • location %.2f + livraison %.2f + installation %.2f DT",
+                                    Text(item.supplier + String(format: " • location %.3f + livraison %.3f + installation %.3f DT",
                                                 item.rentalAmount, item.deliveryAmount, item.installationAmount))
                                         .font(.caption).foregroundColor(.secondary)
                                 }
                                 Spacer()
-                                Text(String(format: "%.2f DT", item.total))
+                                Text(String(format: "%.3f DT", item.total))
                                 deleteButton(.rental(item))
                             }
                         }
                     }
                 }
                 Section("Récapitulatif") {
-                    HStack { Text("Cachets artistes"); Spacer(); Text(String(format: "%.2f DT", totals.artists)) }
-                    HStack { Text("Dépenses diverses"); Spacer(); Text(String(format: "%.2f DT", totals.expenses)) }
-                    HStack { Text("Staff"); Spacer(); Text(String(format: "%.2f DT", totals.staff)) }
-                    HStack { Text("Locations"); Spacer(); Text(String(format: "%.2f DT", totals.rentals)) }
+                    HStack { Text("Cachets artistes"); Spacer(); Text(String(format: "%.3f DT", totals.artists)) }
+                    HStack { Text("Dépenses diverses"); Spacer(); Text(String(format: "%.3f DT", totals.expenses)) }
+                    HStack { Text("Staff"); Spacer(); Text(String(format: "%.3f DT", totals.staff)) }
+                    HStack { Text("Locations"); Spacer(); Text(String(format: "%.3f DT", totals.rentals)) }
                     HStack {
                         Text("Total des charges").bold()
                         Spacer()
-                        Text(String(format: "%.2f DT", totalCosts)).bold()
+                        Text(String(format: "%.3f DT", totalCosts)).bold()
                     }
                     HStack {
                         Text("Résultat opérationnel provisoire")
                         Spacer()
-                        Text(String(format: "%.2f DT", event.totalAmount - totalCosts))
+                        Text(String(format: "%.3f DT", event.totalAmount - totalCosts))
                             .foregroundColor(event.totalAmount - totalCosts >= 0 ? .green : .red)
                     }
                 }
@@ -316,7 +316,7 @@ struct ArtistFeeForm: View {
                     }
                 }
                 if let artist = selectedArtist {
-                    Text(String(format: "Cachet habituel : %.2f DT", artist.fee))
+                    Text(String(format: "Cachet habituel : %.3f DT", artist.fee))
                         .font(.caption).foregroundColor(.secondary)
                 }
                 TextField("Cachet convenu pour cet événement (DT)", text: $agreedFee)
@@ -332,7 +332,7 @@ struct ArtistFeeForm: View {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    if excess > 0.009 { confirmingOverpayment = true } else { commit() }
+                    if excess > moneyEpsilon { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSave)
@@ -344,13 +344,13 @@ struct ArtistFeeForm: View {
             Button("Enregistrer le trop-perçu") { commit() }
             Button("Corriger le montant", role: .cancel) {}
         } message: {
-            Text(String(format: "Le montant déjà payé dépasse de %.2f DT le cachet convenu.", excess))
+            Text(String(format: "Le montant déjà payé dépasse de %.3f DT le cachet convenu.", excess))
         }
         .onAppear {
             artists = (try? Database.shared.artistChoices()) ?? []
             if let first = artists.first {
                 selectedArtistID = first.id
-                agreedFee = String(format: "%.2f", first.fee)
+                agreedFee = String(format: "%.3f", first.fee)
             }
         }
     }
@@ -381,7 +381,7 @@ struct ArtistFeeEditForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Modifier le cachet — \(fee.artistName)").font(.title2.bold())
-            Text(String(format: "Ancien cachet : %.2f DT • Déjà payé : %.2f DT", fee.agreedFee, fee.paidAmount))
+            Text(String(format: "Ancien cachet : %.3f DT • Déjà payé : %.3f DT", fee.agreedFee, fee.paidAmount))
                 .foregroundColor(.secondary)
             TextField("Nouveau cachet convenu (DT)", text: $amount)
             TextField("Motif de la modification *", text: $note)
@@ -398,7 +398,7 @@ struct ArtistFeeEditForm: View {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    if resultingExcess > fee.overpayment + 0.009 { confirmingOverpayment = true } else { commit() }
+                    if resultingExcess > fee.overpayment + moneyEpsilon { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(newFee == nil || !hasNote)
@@ -410,9 +410,9 @@ struct ArtistFeeEditForm: View {
             Button("Confirmer le nouveau cachet") { commit() }
             Button("Corriger", role: .cancel) {}
         } message: {
-            Text(String(format: "Avec ce cachet, l'artiste aura reçu %.2f DT de plus que le montant convenu.", resultingExcess))
+            Text(String(format: "Avec ce cachet, l'artiste aura reçu %.3f DT de plus que le montant convenu.", resultingExcess))
         }
-        .onAppear { amount = String(format: "%.2f", fee.agreedFee) }
+        .onAppear { amount = String(format: "%.3f", fee.agreedFee) }
     }
 
     private func commit() {
@@ -430,11 +430,11 @@ struct ArtistFeeHistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Historique — \(fee.artistName)").font(.title2.bold())
-            Text(String(format: "Cachet actuel : %.2f DT • Payé : %.2f DT • Reste : %.2f DT",
+            Text(String(format: "Cachet actuel : %.3f DT • Payé : %.3f DT • Reste : %.3f DT",
                         fee.agreedFee, fee.paidAmount, fee.remaining))
                 .font(.caption).foregroundColor(.secondary)
-            if fee.overpayment > 0.009 {
-                Label(String(format: "Trop-perçu : %.2f DT", fee.overpayment), systemImage: "exclamationmark.triangle.fill")
+            if fee.overpayment > moneyEpsilon {
+                Label(String(format: "Trop-perçu : %.3f DT", fee.overpayment), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold)).foregroundColor(SSTheme.warning)
             }
             if rows.isEmpty {
@@ -449,7 +449,7 @@ struct ArtistFeeHistoryView: View {
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
-                        Text(String(format: "%+.2f DT", row.amount))
+                        Text(String(format: "%+.3f DT", row.amount))
                             .monospacedDigit()
                     }
                 }
@@ -484,11 +484,11 @@ struct ArtistFeePaymentForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Enregistrer un versement — \(fee.artistName)").font(.title2.bold())
-            Text(String(format: "Cachet convenu : %.2f DT", fee.agreedFee))
+            Text(String(format: "Cachet convenu : %.3f DT", fee.agreedFee))
                 .foregroundColor(.secondary)
-            Text(String(format: "Déjà payé : %.2f DT", fee.paidAmount))
+            Text(String(format: "Déjà payé : %.3f DT", fee.paidAmount))
                 .foregroundColor(.secondary)
-            Text(String(format: "Reste à payer : %.2f DT", remaining))
+            Text(String(format: "Reste à payer : %.3f DT", remaining))
                 .fontWeight(.semibold)
             TextField("Montant du nouveau versement (DT)", text: $paymentAmount)
             TextField("Note / mode de paiement (facultatif)", text: $note)
@@ -499,7 +499,7 @@ struct ArtistFeePaymentForm: View {
                 Spacer()
                 Button("Annuler") { presentationMode.wrappedValue.dismiss() }
                 Button("Enregistrer") {
-                    if excess > 0.009 { confirmingOverpayment = true } else { commit() }
+                    if excess > moneyEpsilon { confirmingOverpayment = true } else { commit() }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!isValid)
@@ -511,9 +511,9 @@ struct ArtistFeePaymentForm: View {
             Button("Enregistrer le trop-perçu") { commit() }
             Button("Corriger le montant", role: .cancel) {}
         } message: {
-            Text(String(format: "Ce versement dépasse le reste à payer de %.2f DT. L'excédent sera enregistré comme trop-perçu.", excess))
+            Text(String(format: "Ce versement dépasse le reste à payer de %.3f DT. L'excédent sera enregistré comme trop-perçu.", excess))
         }
-        .onAppear { paymentAmount = remaining > 0.009 ? String(format: "%.2f", remaining) : "" }
+        .onAppear { paymentAmount = remaining > moneyEpsilon ? String(format: "%.3f", remaining) : "" }
     }
 
     private func commit() {
@@ -617,7 +617,7 @@ struct RentalForm: View {
             TextField("Prix de location (DT)", text: $rental)
             TextField("Livraison (DT)", text: $delivery)
             TextField("Installation (DT)", text: $installation)
-            Text("Total location : \(String(format: "%.2f DT", number(rental) + number(delivery) + number(installation)))")
+            Text("Total location : \(String(format: "%.3f DT", number(rental) + number(delivery) + number(installation)))")
                 .font(.headline).foregroundColor(.teal)
             if hasInvalidAmount {
                 Text("Un des montants est invalide : saisissez des nombres positifs.")

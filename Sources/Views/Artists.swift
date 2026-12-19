@@ -32,7 +32,7 @@ struct ArtistsView: View {
                                             .font(.caption).foregroundColor(SSTheme.textSecondary)
                                     }
                                     Spacer()
-                                    Text(String(format: "%.2f DT", artist.fee))
+                                    Text(String(format: "%.3f DT", artist.fee))
                                         .font(.callout.monospacedDigit()).foregroundColor(SSTheme.textPrimary)
                                     Image(systemName: "pencil")
                                         .font(.caption.bold()).foregroundColor(SSTheme.textSecondary)
@@ -129,7 +129,7 @@ struct ArtistForm: View {
                 name = artist.name
                 role = artist.role
                 phone = artist.phone
-                fee = String(format: "%.2f", artist.fee)
+                fee = String(format: "%.3f", artist.fee)
             }
         }
     }
