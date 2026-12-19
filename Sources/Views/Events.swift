@@ -108,6 +108,7 @@ struct EventDetailView: View {
     @State private var errorMessage: String?
     @State private var showingCancelConfirmation = false
     @State private var showingCharges = false
+    @State private var showingSetlist = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -144,6 +145,8 @@ struct EventDetailView: View {
                     showingCharges = true
                 }
                 .buttonStyle(.bordered)
+                Button("Programme musical") { showingSetlist = true }
+                    .buttonStyle(.bordered)
                 Spacer()
                 if event.status != "cancelled" {
                     Button("Annuler la prestation") { showingCancelConfirmation = true }
@@ -172,6 +175,9 @@ struct EventDetailView: View {
         }
         .sheet(isPresented: $showingCharges) {
             EventChargesView(event: event).ssModalSurface()
+        }
+        .sheet(isPresented: $showingSetlist) {
+            SetlistView(event: event)
         }
         .confirmationDialog("Annuler cette prestation ?", isPresented: $showingCancelConfirmation, titleVisibility: .visible) {
             Button("Confirmer l'annulation", role: .destructive) {
